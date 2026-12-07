@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -47,6 +48,9 @@
 #include <rex/ui/vulkan/util.h>
 
 // Legacy backend compatibility aliases for shared readback controls.
+REXCVAR_DEFINE_BOOL(p3_draw_cpu, false, "GPU/Vulkan",
+                    "P3: log per-draw IssueDraw host CPU time (P3_DRAW_CPU rows every 2048 draws)");
+
 REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
                     "Read render-to-texture results on the CPU")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
@@ -3593,6 +3597,29 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
 #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
   SCOPE_profile_cpu_f("gpu");
 #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+
+  // P3: per-draw host CPU time of IssueDraw (all return paths), one summary row per 2048 draws.
+  struct P3DrawTimer {
+    bool on;
+    std::chrono::steady_clock::time_point t0;
+    explicit P3DrawTimer(bool enabled) : on(enabled) {
+      if (on) t0 = std::chrono::steady_clock::now();
+    }
+    ~P3DrawTimer() {
+      if (!on) return;
+      static uint64_t draws = 0, total_ns = 0, max_ns = 0;
+      uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - t0)
+                                 .count());
+      ++draws;
+      total_ns += ns;
+      max_ns = std::max(max_ns, ns);
+      if ((draws & 2047) == 0) {
+        REXGPU_INFO("P3_DRAW_CPU draws={} total_ns={} mean_ns={} max_ns={}", draws, total_ns,
+                    total_ns / draws, max_ns);
+      }
+    }
+  } p3_draw_timer(REXCVAR_GET(p3_draw_cpu));
 
   const RegisterFile& regs = *register_file_;
   (void)index_buffer_info;

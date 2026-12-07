@@ -345,10 +345,10 @@ void SpirvShaderTranslator::ProcessVertexFetchInstruction(
       int extraction_width = packed_widths[i];
       assert_not_zero(extraction_width);
       extracted_widths[extracted_component_count] = extraction_width;
+      auto&& p3_seq_76 = (builder_->makeIntConstant(packed_offsets[i]));
       extracted_components[extracted_component_count] = builder_->createTriOp(
           instr.attributes.is_signed ? spv::OpBitFieldSExtract : spv::OpBitFieldUExtract,
-          instr.attributes.is_signed ? type_int_ : type_uint_, extraction_word_current,
-          builder_->makeIntConstant(packed_offsets[i]),
+          instr.attributes.is_signed ? type_int_ : type_uint_, extraction_word_current, p3_seq_76,
           builder_->makeIntConstant(extraction_width));
       ++extracted_component_count;
     }
@@ -443,8 +443,9 @@ void SpirvShaderTranslator::ProcessVertexFetchInstruction(
   if (result != spv::NoResult) {
     // Apply the exponent bias.
     if (instr.attributes.exp_adjust) {
+      auto&& p3_seq_77 = (builder_->getTypeId(result));
       result = builder_->createNoContractionBinOp(
-          spv::OpVectorTimesScalar, builder_->getTypeId(result), result,
+          spv::OpVectorTimesScalar, p3_seq_77, result,
           builder_->makeFloatConstant(std::ldexp(1.0f, instr.attributes.exp_adjust)));
     }
 
@@ -837,9 +838,9 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
           builder_->createAccessChain(spv::StorageClassUniform, uniform_fetch_constants_,
                                       id_vector_temp_),
           spv::NoPrecision);
+      auto&& p3_seq_78 = (builder_->makeUintConstant(9));
       spv::Id data_dimension =
-          builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, fetch_constant_word_5,
-                                builder_->makeUintConstant(9), builder_->makeUintConstant(2));
+          builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, fetch_constant_word_5, p3_seq_78, builder_->makeUintConstant(2));
       data_is_3d = builder_->createBinOp(
           spv::OpIEqual, type_bool_, data_dimension,
           builder_->makeUintConstant(static_cast<unsigned int>(xenos::DataDimension::k3D)));
@@ -910,13 +911,13 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
                 builder_->createTriOp(spv::OpSelect, type_uint_, data_is_3d, size_3d, size_2d);
           }
           if (size_needed_components & 0b100) {
+            auto&& p3_seq_79 = (builder_->makeUintConstant(xenos::kTexture3DMaxWidthHeightLog2 * 2));
             spv::Id size_3d = builder_->createTriOp(
-                spv::OpBitFieldUExtract, type_uint_, fetch_constant_word_2,
-                builder_->makeUintConstant(xenos::kTexture3DMaxWidthHeightLog2 * 2),
+                spv::OpBitFieldUExtract, type_uint_, fetch_constant_word_2, p3_seq_79,
                 builder_->makeUintConstant(xenos::kTexture3DMaxDepthLog2));
+            auto&& p3_seq_80 = (builder_->makeUintConstant(xenos::kTexture2DCubeMaxWidthHeightLog2 * 2));
             spv::Id size_2d = builder_->createTriOp(
-                spv::OpBitFieldUExtract, type_uint_, fetch_constant_word_2,
-                builder_->makeUintConstant(xenos::kTexture2DCubeMaxWidthHeightLog2 * 2),
+                spv::OpBitFieldUExtract, type_uint_, fetch_constant_word_2, p3_seq_80,
                 builder_->makeUintConstant(xenos::kTexture2DMaxStackDepthLog2));
             assert_true(data_is_3d != spv::NoResult);
             size[2] =
@@ -1201,8 +1202,8 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
             spv::OpINotEqual, type_bool_,
             builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, face, const_uint_1),
             const_uint_0_);
-        spv::Id face_sign = builder_->createTriOp(spv::OpSelect, type_float_, face_is_negative,
-                                                  builder_->makeFloatConstant(-1.0f),
+        auto&& p3_seq_81 = (builder_->makeFloatConstant(-1.0f));
+        spv::Id face_sign = builder_->createTriOp(spv::OpSelect, type_float_, face_is_negative, p3_seq_81,
                                                   builder_->makeFloatConstant(1.0f));
         // Remap the axes in a way opposite to the ALU cube instruction.
         spv::Id sc_negated =
@@ -1304,15 +1305,15 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
       spv::Builder::TextureParameters texture_parameters = {};
 
       if (instr.opcode == ucode::FetchOpcode::kGetTextureComputedLod) {
+        auto&& p3_seq_83 = (builder_->makeUintConstant(swizzled_signs_word_offset));
+        auto&& p3_seq_82 = (builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, swizzled_signs_word, p3_seq_83,
+                                  builder_->makeUintConstant(8)));
         // kGetTextureComputedLod.
 
         // Check if the signed binding is needs to be accessed rather than the
         // unsigned (if all signednesses are signed).
         spv::Id swizzled_signs_all_signed = builder_->createBinOp(
-            spv::OpIEqual, type_bool_,
-            builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, swizzled_signs_word,
-                                  builder_->makeUintConstant(swizzled_signs_word_offset),
-                                  builder_->makeUintConstant(8)),
+            spv::OpIEqual, type_bool_, p3_seq_82,
             builder_->makeUintConstant(uint32_t(xenos::TextureSign::kSigned) * 0b01010101));
 
         // OpImageQueryLod doesn't need the array layer component.
@@ -1424,17 +1425,18 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
         spv::Id fetch_constant_word_4_signed =
             builder_->createUnaryOp(spv::OpBitcast, type_int_, fetch_constant_word_4);
 
+        auto&& p3_seq_85 = (builder_->makeUintConstant(12));
+        auto&& p3_seq_84 = (builder_->createUnaryOp(
+                spv::OpConvertSToF, type_float_,
+                builder_->createTriOp(spv::OpBitFieldSExtract, type_int_,
+                                      fetch_constant_word_4_signed, p3_seq_85,
+                                      builder_->makeUintConstant(10))));
         // Accumulate the explicit LOD (or LOD bias) sources (in D3D11.3
         // specification order: specified LOD + sampler LOD bias + instruction
         // LOD bias).
         // Fetch constant LOD (bits 12:21 of the word 4).
         spv::Id lod = builder_->createNoContractionBinOp(
-            spv::OpFMul, type_float_,
-            builder_->createUnaryOp(
-                spv::OpConvertSToF, type_float_,
-                builder_->createTriOp(spv::OpBitFieldSExtract, type_int_,
-                                      fetch_constant_word_4_signed, builder_->makeUintConstant(12),
-                                      builder_->makeUintConstant(10))),
+            spv::OpFMul, type_float_, p3_seq_84,
             builder_->makeFloatConstant(1.0f / 32.0f));
         // Register LOD.
         if (instr.attributes.use_register_lod) {
@@ -1673,11 +1675,11 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
             if (use_computed_lod &&
                 (vol_mag_filter_is_fetch_const || vol_min_filter_is_fetch_const ||
                  vol_mag_filter_is_linear != vol_min_filter_is_linear)) {
+              auto&& p3_seq_86 = (builder_->createCompositeExtract(gradients_h, type_float_, 2));
               // Check if minifying along layers (derivative > 1 along any
               // axis).
               spv::Id layer_max_gradient = builder_->createBinBuiltinCall(
-                  type_float_, ext_inst_glsl_std_450_, GLSLstd450NMax,
-                  builder_->createCompositeExtract(gradients_h, type_float_, 2),
+                  type_float_, ext_inst_glsl_std_450_, GLSLstd450NMax, p3_seq_86,
                   builder_->createCompositeExtract(gradients_v, type_float_, 2));
               if (!instr.attributes.unnormalized_coordinates) {
                 // Denormalize the gradient if provided as normalized.
@@ -1908,14 +1910,14 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
                   builder_->smearScalar(spv::NoPrecision, result_is_signed[result_component_index],
                                         type_bool4_),
                   sample_result_signed, sample_result_unsigned);
+              auto&& p3_seq_87 = (builder_->createCompositeExtract(swizzle_sample_result, type_float_, 1));
               // Bit 0 - X or Y, Z or W, 0 or 1.
               spv::Id swizzle_x_or_y = builder_->createTriOp(
-                  spv::OpSelect, type_float_, swizzle_bit_0,
-                  builder_->createCompositeExtract(swizzle_sample_result, type_float_, 1),
+                  spv::OpSelect, type_float_, swizzle_bit_0, p3_seq_87,
                   builder_->createCompositeExtract(swizzle_sample_result, type_float_, 0));
+              auto&& p3_seq_88 = (builder_->createCompositeExtract(swizzle_sample_result, type_float_, 3));
               spv::Id swizzle_z_or_w = builder_->createTriOp(
-                  spv::OpSelect, type_float_, swizzle_bit_0,
-                  builder_->createCompositeExtract(swizzle_sample_result, type_float_, 3),
+                  spv::OpSelect, type_float_, swizzle_bit_0, p3_seq_88,
                   builder_->createCompositeExtract(swizzle_sample_result, type_float_, 2));
               // Bit 1 - X/Y or Z/W.
               spv::Id swizzle_bit_1 = builder_->createBinOp(
@@ -2029,12 +2031,12 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
           }
         }
 
+        auto&& p3_seq_89 = (builder_->makeUintConstant(13));
         // Apply the exponent bias from the bits 13:18 of the fetch constant
         // word 4.
         spv::Id result_exponent_bias = builder_->createBinBuiltinCall(
             type_float_, ext_inst_glsl_std_450_, GLSLstd450Ldexp, const_float_1_,
-            builder_->createTriOp(spv::OpBitFieldSExtract, type_int_, fetch_constant_word_4_signed,
-                                  builder_->makeUintConstant(13), builder_->makeUintConstant(6)));
+            builder_->createTriOp(spv::OpBitFieldSExtract, type_int_, fetch_constant_word_4_signed, p3_seq_89, builder_->makeUintConstant(6)));
         {
           uint32_t result_remaining_components = used_result_nonzero_components;
           uint32_t result_component_index;

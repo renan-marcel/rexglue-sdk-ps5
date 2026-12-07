@@ -45,6 +45,9 @@
 #if REX_PLATFORM_MAC
 #include <rex/ui/surface_mac.h>
 #endif
+#if REX_PLATFORM_NX
+#include <rex/ui/surface_nx.h>
+#endif
 
 REXCVAR_DEFINE_BOOL(present_render_pass_clear, true, "UI/Presenter",
                     "Clear render pass during presentation");
@@ -444,6 +447,11 @@ Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
 #if REX_PLATFORM_MAC
   if (instance_extensions.ext_EXT_metal_surface) {
     type_flags |= Surface::kTypeFlag_CAMetalLayer;
+  }
+#endif
+#if REX_PLATFORM_NX
+  if (instance_extensions.ext_NN_vi_surface) {
+    type_flags |= Surface::kTypeFlag_ViNN;
   }
 #endif
   return type_flags;
@@ -856,6 +864,22 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
         surface_create_info.pLayer = metal_surface.layer();
         vulkan_surface_create_result = ifn.vkCreateMetalSurfaceEXT(
             instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
+      } break;
+#endif
+#if REX_PLATFORM_NX
+      case Surface::kTypeIndex_ViNN: {
+        auto& vi_surface = static_cast<const ViNNSurface&>(new_surface);
+        VkViSurfaceCreateInfoNN surface_create_info;
+        surface_create_info.sType = VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN;
+        surface_create_info.pNext = nullptr;
+        surface_create_info.flags = 0;
+        surface_create_info.window = vi_surface.native_window();
+        auto create_vi_surface = PFN_vkCreateViSurfaceNN(
+            ifn.vkGetInstanceProcAddr(instance, "vkCreateViSurfaceNN"));
+        vulkan_surface_create_result =
+            create_vi_surface ? create_vi_surface(instance, &surface_create_info, nullptr,
+                                                  &paint_context_.vulkan_surface)
+                              : VK_ERROR_EXTENSION_NOT_PRESENT;
       } break;
 #endif
       default:

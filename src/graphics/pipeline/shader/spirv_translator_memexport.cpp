@@ -320,10 +320,10 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
                                 ? builder_->createCompositeExtract(element_unpacked, type_uint_, 0)
                                 : element_unpacked;
       for (unsigned int component_index = 1; component_index < component_count; ++component_index) {
+        auto&& p3_seq_90 = (builder_->createCompositeExtract(element_unpacked, type_uint_, component_index));
+        auto&& p3_seq_91 = (builder_->makeUintConstant(offsets[component_index]));
         eM_packed[eM_index] = builder_->createQuadOp(
-            spv::OpBitFieldInsert, type_uint_, eM_packed[eM_index],
-            builder_->createCompositeExtract(element_unpacked, type_uint_, component_index),
-            builder_->makeUintConstant(offsets[component_index]),
+            spv::OpBitFieldInsert, type_uint_, eM_packed[eM_index], p3_seq_90, p3_seq_91,
             builder_->makeUintConstant(widths[component_index]));
       }
       id_vector_temp_.clear();
@@ -335,9 +335,9 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
     return eM_packed;
   };
 
+  auto&& p3_seq_92 = (builder_->makeUintConstant(8));
   SpirvBuilder::SwitchBuilder format_switch(
-      builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, format_info,
-                            builder_->makeUintConstant(8), builder_->makeUintConstant(6)),
+      builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, format_info, p3_seq_92, builder_->makeUintConstant(6)),
       spv::SelectionControlDontFlattenMask, *builder_);
 
   struct FormatCase {
@@ -517,10 +517,10 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       spv::Id fixed16_element_unpacked = fixed16_unpacked[eM_index];
       id_vector_temp_.clear();
       for (uint32_t component_index = 0; component_index < 2; ++component_index) {
+        auto&& p3_seq_93 = (builder_->createCompositeExtract(fixed16_element_unpacked, type_uint_,
+                                             2 * component_index));
         id_vector_temp_.push_back(builder_->createQuadOp(
-            spv::OpBitFieldInsert, type_uint_,
-            builder_->createCompositeExtract(fixed16_element_unpacked, type_uint_,
-                                             2 * component_index),
+            spv::OpBitFieldInsert, type_uint_, p3_seq_93,
             builder_->createCompositeExtract(fixed16_element_unpacked, type_uint_,
                                              2 * component_index + 1),
             const_uint_16, const_uint_16));
@@ -679,44 +679,44 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
     eM_packed[eM_index] = EndianSwap128Uint4(eM_packed[eM_index], endian);
   });
 
+  auto&& p3_seq_94 = (builder_->createCompositeExtract(eA_vector, type_uint_, 1));
   // Load the index of eM0 in the stream.
   spv::Id eM0_index =
-      builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_,
-                            builder_->createCompositeExtract(eA_vector, type_uint_, 1),
+      builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, p3_seq_94,
                             const_uint_0_, builder_->makeUintConstant(23));
 
+  auto&& p3_seq_95 = (builder_->createLoad(var_main_memexport_data_written_, spv::NoPrecision));
+  auto&& p3_seq_98 = (builder_->createCompositeExtract(eA_vector, type_uint_, 3));
+  auto&& p3_seq_97 = (builder_->createUnaryOp(
+                      spv::OpBitcast, type_int_,
+                      builder_->createTriOp(
+                          spv::OpBitFieldUExtract, type_uint_, p3_seq_98, const_uint_0_,
+                          builder_->makeUintConstant(23))));
+  auto&& p3_seq_96 = (builder_->createBinOp(
+                  spv::OpISub, type_int_, p3_seq_97,
+                  builder_->createUnaryOp(spv::OpBitcast, type_int_, eM0_index)));
   // Check how many elements starting from eM0 are within the bounds of the
   // stream, and from the eM# that were written, exclude the out-of-bounds ones.
   // The index can't be negative, and the index and the count are limited to 23
   // bits, so it's safe to use 32-bit signed subtraction and clamping to get the
   // remaining eM# count.
   spv::Id eM_indices_to_store = builder_->createTriOp(
-      spv::OpBitFieldUExtract, type_uint_,
-      builder_->createLoad(var_main_memexport_data_written_, spv::NoPrecision), const_uint_0_,
+      spv::OpBitFieldUExtract, type_uint_, p3_seq_95, const_uint_0_,
       builder_->createUnaryOp(
           spv::OpBitcast, type_uint_,
           builder_->createTriBuiltinCall(
-              type_int_, ext_inst_glsl_std_450_, GLSLstd450SClamp,
-              builder_->createBinOp(
-                  spv::OpISub, type_int_,
-                  builder_->createUnaryOp(
-                      spv::OpBitcast, type_int_,
-                      builder_->createTriOp(
-                          spv::OpBitFieldUExtract, type_uint_,
-                          builder_->createCompositeExtract(eA_vector, type_uint_, 3), const_uint_0_,
-                          builder_->makeUintConstant(23))),
-                  builder_->createUnaryOp(spv::OpBitcast, type_int_, eM0_index)),
+              type_int_, ext_inst_glsl_std_450_, GLSLstd450SClamp, p3_seq_96,
               const_int_0_, builder_->makeIntConstant(ucode::kMaxMemExportElementCount))));
 
   // Get the eM0 address in bytes.
   // Left-shift the stream base address by 2 to both convert it from dwords to
   // bytes and drop the upper bits.
   spv::Id const_uint_2 = builder_->makeUintConstant(2);
-  spv::Id eM0_address_bytes = builder_->createBinOp(
-      spv::OpIAdd, type_uint_,
-      builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_,
+  auto&& p3_seq_99 = (builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_,
                             builder_->createCompositeExtract(eA_vector, type_uint_, 0),
-                            const_uint_2),
+                            const_uint_2));
+  spv::Id eM0_address_bytes = builder_->createBinOp(
+      spv::OpIAdd, type_uint_, p3_seq_99,
       builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, eM0_index, element_bytes_log2));
 
   // Store based on the element size.
@@ -746,13 +746,13 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       spv::Id replace_shift = builder_->createQuadOp(spv::OpBitFieldInsert, type_uint_,
                                                      const_uint_0_, element_address_bytes,
                                                      builder_->makeUintConstant(3), const_uint_2);
-      StoreUint32ToSharedMemory(
-          builder_->createBinOp(
+      auto&& p3_seq_100 = (builder_->createBinOp(
               spv::OpShiftLeftLogical, type_uint_,
-              builder_->createCompositeExtract(eM_packed[eM_index], type_uint_, 0), replace_shift),
-          builder_->createUnaryOp(spv::OpBitcast, type_int_,
+              builder_->createCompositeExtract(eM_packed[eM_index], type_uint_, 0), replace_shift));
+      auto&& p3_seq_101 = (builder_->createUnaryOp(spv::OpBitcast, type_int_,
                                   builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
-                                                        element_address_bytes, const_uint_2)),
+                                                        element_address_bytes, const_uint_2)));
+      StoreUint32ToSharedMemory( p3_seq_100, p3_seq_101,
           builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_,
                                 builder_->makeUintConstant(0xFFu), replace_shift));
     });
@@ -771,13 +771,13 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       spv::Id replace_shift = builder_->createQuadOp(spv::OpBitFieldInsert, type_uint_,
                                                      const_uint_0_, element_address_words,
                                                      builder_->makeUintConstant(4), const_uint_1);
-      StoreUint32ToSharedMemory(
-          builder_->createBinOp(
+      auto&& p3_seq_102 = (builder_->createBinOp(
               spv::OpShiftLeftLogical, type_uint_,
-              builder_->createCompositeExtract(eM_packed[eM_index], type_uint_, 0), replace_shift),
-          builder_->createUnaryOp(spv::OpBitcast, type_int_,
+              builder_->createCompositeExtract(eM_packed[eM_index], type_uint_, 0), replace_shift));
+      auto&& p3_seq_103 = (builder_->createUnaryOp(spv::OpBitcast, type_int_,
                                   builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
-                                                        element_address_words, const_uint_1)),
+                                                        element_address_words, const_uint_1)));
+      StoreUint32ToSharedMemory( p3_seq_102, p3_seq_103,
           builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_,
                                 builder_->makeUintConstant(0xFFFFu), replace_shift));
     });
@@ -787,8 +787,8 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
     spv::Id eM0_address_dwords = builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
                                                        eM0_address_bytes, const_uint_2);
     store_needed_eM([&](uint32_t eM_index) {
-      StoreUint32ToSharedMemory(
-          builder_->createCompositeExtract(eM_packed[eM_index], type_uint_, 0),
+      auto&& p3_seq_104 = (builder_->createCompositeExtract(eM_packed[eM_index], type_uint_, 0));
+      StoreUint32ToSharedMemory( p3_seq_104,
           builder_->createUnaryOp(
               spv::OpBitcast, type_int_,
               eM_index != 0 ? builder_->createBinOp(spv::OpIAdd, type_uint_, eM0_address_dwords,
@@ -809,8 +809,8 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
                         : eM0_address_dwords);
       StoreUint32ToSharedMemory(builder_->createCompositeExtract(element_value, type_uint_, 0),
                                 element_address_dwords_int);
-      StoreUint32ToSharedMemory(
-          builder_->createCompositeExtract(element_value, type_uint_, 1),
+      auto&& p3_seq_105 = (builder_->createCompositeExtract(element_value, type_uint_, 1));
+      StoreUint32ToSharedMemory( p3_seq_105,
           builder_->createBinOp(spv::OpIAdd, type_int_, element_address_dwords_int,
                                 builder_->makeIntConstant(1)));
     });
@@ -829,8 +829,8 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
       StoreUint32ToSharedMemory(builder_->createCompositeExtract(element_value, type_uint_, 0),
                                 element_address_dwords_int);
       for (uint32_t element_dword_index = 1; element_dword_index < 4; ++element_dword_index) {
-        StoreUint32ToSharedMemory(
-            builder_->createCompositeExtract(element_value, type_uint_, element_dword_index),
+        auto&& p3_seq_106 = (builder_->createCompositeExtract(element_value, type_uint_, element_dword_index));
+        StoreUint32ToSharedMemory( p3_seq_106,
             builder_->createBinOp(
                 spv::OpIAdd, type_int_, element_address_dwords_int,
                 builder_->makeIntConstant(static_cast<int>(element_dword_index))));

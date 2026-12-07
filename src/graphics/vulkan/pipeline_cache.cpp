@@ -18,6 +18,10 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <cstdio>
+#include <filesystem>
+#include <unordered_map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -33,6 +37,8 @@
 #include <rex/memory.h>
 #include <rex/graphics/util/draw.h>
 #include <rex/graphics/flags.h>
+#include <chrono>
+#include <thread>
 #include <rex/graphics/pipeline_util.h>
 #include <rex/graphics/pipeline/shader/spirv_builder.h>
 #include <rex/graphics/pipeline/shader/spirv_translator.h>
@@ -59,9 +65,338 @@ REXCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
                     "Render tessellation as wireframe")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+// P3 (precompiled shaders). Empty = off (byte-for-byte the previous behaviour).
+REXCVAR_DEFINE_STRING(precompiled_shaders_path, "", "GPU/Vulkan",
+                      "P3: path of a precompiled SPIR-V table (p3_table.bin); empty = translate at runtime")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
+// P7 (Eden placement lane): NX-only emulator workaround, see tools/p7_sdk_edit.py.
+#if REX_PLATFORM_NX
+#define P7_WARMUP_DEFAULT 1
+#else
+#define P7_WARMUP_DEFAULT 0
+#endif
+REXCVAR_DEFINE_INT32(p7_nx_pipeline_warmup, P7_WARMUP_DEFAULT, "GPU/Vulkan",
+                     "P7: 1 = bind every new pipeline once in its own submitted command buffer (Eden)")
+    .range(0, 1)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
+// P4 (Eden large-VS tests). All off by default (byte-for-byte the previous behaviour).
+REXCVAR_DEFINE_BOOL(p4_wait_idle_after_pipeline, false, "GPU/Vulkan",
+                    "P4: vkDeviceWaitIdle after every vkCreateGraphicsPipelines")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(p4_pipeline_settle_ms, 0, "GPU/Vulkan",
+                     "P4: sleep this many ms after every vkCreateGraphicsPipelines")
+    .range(0, 1000)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_STRING(p4_vk_pipeline_cache_path, "", "GPU/Vulkan",
+                      "P4: VkPipelineCache file loaded at first use and rewritten after every creation")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
 namespace rex::graphics::vulkan {
 
 namespace {
+
+// P4: one VkPipelineCache for the process when p4_vk_pipeline_cache_path is set.
+struct P4PipelineCache {
+  std::mutex mutex;
+  bool tried = false;
+  VkPipelineCache cache = VK_NULL_HANDLE;
+};
+P4PipelineCache& p4_pcache() {
+  static P4PipelineCache c;
+  return c;
+}
+template <typename T>
+T P4Proc(const ui::vulkan::VulkanDevice* vd, const char* name) {
+  // device_1_0.inc lacks these entry points; adding them would change the Functions layout for every unit.
+  return reinterpret_cast<T>(vd->vulkan_instance()->functions().vkGetDeviceProcAddr(vd->device(), name));
+}
+VkPipelineCache P4GetPipelineCache(const ui::vulkan::VulkanDevice* vd) {
+  const VkDevice device = vd->device();
+  const std::string& path = REXCVAR_GET(p4_vk_pipeline_cache_path);
+  if (path.empty()) return VK_NULL_HANDLE;
+  P4PipelineCache& c = p4_pcache();
+  std::lock_guard<std::mutex> lock(c.mutex);
+  if (!c.tried) {
+    c.tried = true;
+    std::vector<uint8_t> data;
+    if (FILE* f = std::fopen(path.c_str(), "rb")) {
+      std::fseek(f, 0, SEEK_END);
+      long n = std::ftell(f);
+      std::fseek(f, 0, SEEK_SET);
+      if (n > 0) {
+        data.resize(size_t(n));
+        if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+      }
+      std::fclose(f);
+    }
+    VkPipelineCacheCreateInfo ci = {};
+    ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    ci.initialDataSize = data.size();
+    ci.pInitialData = data.empty() ? nullptr : data.data();
+    auto create = P4Proc<PFN_vkCreatePipelineCache>(vd, "vkCreatePipelineCache");
+    VkResult r = create ? create(device, &ci, nullptr, &c.cache) : VK_ERROR_INITIALIZATION_FAILED;
+    REXGPU_INFO("P4_PCACHE_INIT loaded_bytes={} result={} path={}", data.size(), int32_t(r), path);
+    if (r != VK_SUCCESS) c.cache = VK_NULL_HANDLE;
+  }
+  return c.cache;
+}
+// Writes the whole VkPipelineCache to p4_vk_pipeline_cache_path. DS2: rewriting it after every
+// pipeline cost ~24 ms each (5 MB file, 233 pipelines in a startup burst) under a lock the
+// creation threads share, and the title hard-exits so Shutdown never runs. Creations now only
+// mark the cache dirty; a background thread writes it at most every 10 s.
+std::atomic<bool> g_p4_dirty{false};
+std::atomic<bool> g_p4_stop{false};
+size_t P4SaveCache(const ui::vulkan::VulkanDevice* vd) {
+  const std::string& path = REXCVAR_GET(p4_vk_pipeline_cache_path);
+  P4PipelineCache& c = p4_pcache();
+  if (path.empty() || c.cache == VK_NULL_HANDLE) return 0;
+  std::vector<uint8_t> d;
+  {
+    std::lock_guard<std::mutex> lock(c.mutex);
+    size_t n = 0;
+    auto get = P4Proc<PFN_vkGetPipelineCacheData>(vd, "vkGetPipelineCacheData");
+    if (!get || get(vd->device(), c.cache, &n, nullptr) != VK_SUCCESS || !n) return 0;
+    d.resize(n);
+    if (get(vd->device(), c.cache, &n, d.data()) != VK_SUCCESS) return 0;
+    d.resize(n);
+  }
+  // Write to a temp file and rename, so a kill mid-write never leaves a torn cache.
+  const std::string tmp = path + ".tmp";
+  size_t saved = 0;
+  if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
+    saved = std::fwrite(d.data(), 1, d.size(), f);
+    std::fclose(f);
+  }
+  std::error_code ec;
+  if (saved == d.size()) std::filesystem::rename(tmp, path, ec);
+  REXGPU_INFO("P4_PCACHE_SAVE bytes={} ok={}", saved, saved == d.size() && !ec);
+  return saved;
+}
+void P4StartSaver(const ui::vulkan::VulkanDevice* vd) {
+  static std::once_flag once;
+  std::call_once(once, [vd] {
+    std::thread([vd] {
+      for (;;) {
+        std::this_thread::sleep_for(std::chrono::seconds(10));
+        if (g_p4_stop) return;
+        if (g_p4_dirty.exchange(false)) P4SaveCache(vd);
+      }
+    }).detach();
+  });
+}
+void P4AfterPipeline(const ui::vulkan::VulkanDevice* vd, uint64_t vs,
+                     uint64_t ps) {
+  const bool idle = REXCVAR_GET(p4_wait_idle_after_pipeline);
+  const int32_t settle = REXCVAR_GET(p4_pipeline_settle_ms);
+  const std::string& path = REXCVAR_GET(p4_vk_pipeline_cache_path);
+  if (!idle && settle <= 0 && path.empty()) return;
+  const VkDevice device = vd->device();
+  auto t0 = std::chrono::steady_clock::now();
+  VkResult wr = VK_SUCCESS;
+  if (idle) {
+    auto wait = P4Proc<PFN_vkDeviceWaitIdle>(vd, "vkDeviceWaitIdle");
+    wr = wait ? wait(device) : VK_ERROR_INITIALIZATION_FAILED;
+  }
+  if (settle > 0) std::this_thread::sleep_for(std::chrono::milliseconds(settle));
+  size_t saved = 0;
+  if (!path.empty()) {
+    g_p4_dirty = true;
+    P4StartSaver(vd);
+  }
+  REXGPU_INFO("P4_PIPE vs={:016X} ps={:016X} wait_idle={} settle_ms={} cache_saved={} us={}", vs, ps,
+              idle ? int32_t(wr) : 1, settle, saved,
+              std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0)
+                  .count());
+}
+
+}  // namespace
+
+// P7 step 2: NX-app hook after each pipeline creation (weak; null when the app does not define it).
+extern "C" __attribute__((weak)) void p7_nx_after_pipeline_create();
+
+namespace {
+struct P7Warm {
+  std::mutex mutex;
+  bool tried = false, ok = false;
+  VkCommandPool pool = VK_NULL_HANDLE;
+  VkCommandBuffer cb = VK_NULL_HANDLE;
+  VkFence fence = VK_NULL_HANDLE;
+  uint64_t n = 0;
+};
+P7Warm& p7_warm() {
+  static P7Warm w;
+  return w;
+}
+void P7Warmup(const ui::vulkan::VulkanDevice* vd, VkPipeline pipeline) {
+  if (p7_nx_after_pipeline_create) p7_nx_after_pipeline_create();  // P7 step 2
+  if (REXCVAR_GET(p7_nx_pipeline_warmup) != 1) return;
+  const ui::vulkan::VulkanDevice::Functions& dfn = vd->functions();
+  const VkDevice device = vd->device();
+  P7Warm& w = p7_warm();
+  std::lock_guard<std::mutex> lock(w.mutex);
+  if (!w.tried) {
+    w.tried = true;
+    VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    pci.queueFamilyIndex = vd->queue_family_graphics_compute();
+    VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cai.commandBufferCount = 1;
+    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    w.ok = dfn.vkCreateCommandPool(device, &pci, nullptr, &w.pool) == VK_SUCCESS &&
+           ((cai.commandPool = w.pool), dfn.vkAllocateCommandBuffers(device, &cai, &w.cb) == VK_SUCCESS) &&
+           dfn.vkCreateFence(device, &fci, nullptr, &w.fence) == VK_SUCCESS;
+    REXGPU_INFO("P7_WARM_INIT ok={}", w.ok);
+  }
+  if (!w.ok) return;
+  const auto t0 = std::chrono::steady_clock::now();
+  VkResult r = dfn.vkResetCommandPool(device, w.pool, 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  if (r == VK_SUCCESS) r = dfn.vkBeginCommandBuffer(w.cb, &bi);
+  if (r == VK_SUCCESS) {
+    dfn.vkCmdBindPipeline(w.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    r = dfn.vkEndCommandBuffer(w.cb);
+  }
+  if (r == VK_SUCCESS) r = dfn.vkResetFences(device, 1, &w.fence);
+  if (r == VK_SUCCESS) {
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &w.cb;
+    ui::vulkan::VulkanDevice::Queue::Acquisition q = vd->AcquireQueue(vd->queue_family_graphics_compute(), 0);
+    r = dfn.vkQueueSubmit(q.queue(), 1, &si, w.fence);
+  }
+  if (r == VK_SUCCESS) r = dfn.vkWaitForFences(device, 1, &w.fence, VK_TRUE, UINT64_MAX);
+  const uint64_t n = ++w.n;
+  if (n <= 64 || (n & 255) == 0 || r != VK_SUCCESS) {
+    REXGPU_INFO("P7_WARM n={} r={} us={}", n, int32_t(r),
+                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0)
+                    .count());
+  }
+}
+}  // namespace
+
+namespace {
+
+// P3 table: "P3SPVTB1", u32 version (1), u32 count, u64 profile XXH3_64 (of the translator-inputs text),
+// u8[32] translator exe sha256; then count x {u64 ucode_hash, u64 modification, u32 spirv_offset,
+// u32 spirv_size, u32 texture_count, u32 sampler_count, u32 records_offset}; offsets from file start.
+struct P3Entry {
+  uint32_t spirv_offset, spirv_size, texture_count, sampler_count, records_offset;
+};
+struct P3Table {
+  bool active = false;
+  std::vector<uint8_t> file;  // header + index only; blobs are read on a hit (NX memory budget)
+  FILE* fp = nullptr;
+  std::mutex fp_mutex;
+  uint64_t file_size = 0;
+  std::unordered_map<uint64_t, std::unordered_map<uint64_t, P3Entry>> entries;
+  std::atomic<uint64_t> hits{0}, misses{0};
+};
+P3Table& p3_table() {
+  static P3Table table;
+  return table;
+}
+
+std::string P3TranslatorInputsText(const SpirvShaderTranslator::Features& f, int msaa_2x_attachments,
+                                   int msaa_2x_no_attachments, int edram_fsi, uint32_t scale_x,
+                                   uint32_t scale_y) {
+  return fmt::format(
+      "spirv_version {}\nmax_storage_buffer_range {}\nfull_draw_index_uint32 {}\n"
+      "vertex_pipeline_stores_and_atomics {}\nfragment_stores_and_atomics {}\n"
+      "clip_distance {}\ncull_distance {}\nimage_view_format_swizzle {}\n"
+      "signed_zero_inf_nan_preserve_float32 {}\ndenorm_flush_to_zero_float32 {}\n"
+      "rounding_mode_rte_float32 {}\nfragment_shader_sample_interlock {}\n"
+      "demote_to_helper_invocation {}\nsample_rate_shading {}\n"
+      "native_2x_msaa_with_attachments {}\nnative_2x_msaa_no_attachments {}\n"
+      "edram_fragment_shader_interlock {}\ndraw_resolution_scale_x {}\n"
+      "draw_resolution_scale_y {}\n",
+      f.spirv_version, f.max_storage_buffer_range, int(f.full_draw_index_uint32),
+      int(f.vertex_pipeline_stores_and_atomics), int(f.fragment_stores_and_atomics),
+      int(f.clip_distance), int(f.cull_distance), int(f.image_view_format_swizzle),
+      int(f.signed_zero_inf_nan_preserve_float32), int(f.denorm_flush_to_zero_float32),
+      int(f.rounding_mode_rte_float32), int(f.fragment_shader_sample_interlock),
+      int(f.demote_to_helper_invocation), int(f.sample_rate_shading), msaa_2x_attachments,
+      msaa_2x_no_attachments, edram_fsi, scale_x, scale_y);
+}
+
+template <typename T>
+T P3Read(const std::vector<uint8_t>& b, size_t o) {
+  T v;
+  std::memcpy(&v, b.data() + o, sizeof(T));
+  return v;
+}
+
+// Loads and validates the table; on any failure the table stays inactive (runtime translation).
+void P3LoadTable(const std::string& path, uint64_t profile_hash) {
+  P3Table& t = p3_table();
+  FILE* fp = rex::filesystem::OpenFile(std::filesystem::path(path), "rb");
+  if (!fp) {
+    REXGPU_ERROR("P3_TABLE_FAIL open {}", path);
+    return;
+  }
+  std::fseek(fp, 0, SEEK_END);
+  long size = std::ftell(fp);
+  std::fseek(fp, 0, SEEK_SET);
+  const size_t kHeader = 8 + 4 + 4 + 8 + 32, kEntry = 8 + 8 + 5 * 4;
+  t.file.resize(kHeader);
+  size_t got = std::fread(t.file.data(), 1, kHeader, fp);
+  if (size <= 0 || got != kHeader || std::memcmp(t.file.data(), "P3SPVTB1", 8) ||
+      P3Read<uint32_t>(t.file, 8) != 1) {
+    REXGPU_ERROR("P3_TABLE_FAIL header {} bytes={}", path, size);
+    std::fclose(fp);
+    return;
+  }
+  uint32_t count = P3Read<uint32_t>(t.file, 12);
+  uint64_t table_profile = P3Read<uint64_t>(t.file, 16);
+  if (table_profile != profile_hash) {
+    REXGPU_ERROR("P3_TABLE_FAIL profile table={:016X} runtime={:016X}", table_profile, profile_hash);
+    std::fclose(fp);
+    return;
+  }
+  if (kHeader + size_t(count) * kEntry > size_t(size)) {
+    REXGPU_ERROR("P3_TABLE_FAIL truncated count={}", count);
+    std::fclose(fp);
+    return;
+  }
+  t.file.resize(kHeader + size_t(count) * kEntry);
+  if (std::fread(t.file.data() + kHeader, 1, size_t(count) * kEntry, fp) != size_t(count) * kEntry) {
+    REXGPU_ERROR("P3_TABLE_FAIL index read count={}", count);
+    std::fclose(fp);
+    return;
+  }
+  got = size_t(size);
+  t.fp = fp;
+  t.file_size = uint64_t(size);
+  for (uint32_t i = 0; i < count; ++i) {
+    size_t o = kHeader + size_t(i) * kEntry;
+    P3Entry e;
+    uint64_t hash = P3Read<uint64_t>(t.file, o), mod = P3Read<uint64_t>(t.file, o + 8);
+    e.spirv_offset = P3Read<uint32_t>(t.file, o + 16);
+    e.spirv_size = P3Read<uint32_t>(t.file, o + 20);
+    e.texture_count = P3Read<uint32_t>(t.file, o + 24);
+    e.sampler_count = P3Read<uint32_t>(t.file, o + 28);
+    e.records_offset = P3Read<uint32_t>(t.file, o + 32);
+    if (size_t(e.spirv_offset) + e.spirv_size > got ||
+        size_t(e.records_offset) + e.texture_count * 3 + e.sampler_count * 5 > got) {
+      REXGPU_ERROR("P3_TABLE_FAIL entry {} out of range", i);
+      t.entries.clear();
+      std::fclose(t.fp);
+      t.fp = nullptr;
+      return;
+    }
+    t.entries[hash][mod] = e;
+  }
+  std::string sha;
+  for (size_t i = 0; i < 32; ++i) {
+    sha += fmt::format("{:02x}", t.file[24 + i]);
+  }
+  t.active = true;
+  REXGPU_INFO("P3_TABLE_OK entries={} profile={:016X} translator_sha256={} path={}", count,
+              profile_hash, sha, path);
+}
 
 constexpr std::string_view kPlaceholderPixelShaderSource = R"(#version 460
 layout(location = 0) out vec4 oC0;
@@ -298,6 +633,26 @@ bool VulkanPipelineCache::Initialize() {
       render_target_cache_.draw_resolution_scale_x(),
       render_target_cache_.draw_resolution_scale_y());
 
+  // P2 (offline shaders): record the exact translator inputs next to the dumped SPIR-V.
+  // P3: the same text (one generator, P3TranslatorInputsText) keys the precompiled table by XXH3_64.
+  const std::string p3_inputs = P3TranslatorInputsText(
+      SpirvShaderTranslator::Features(vulkan_device),
+      int(render_target_cache_.msaa_2x_attachments_supported()),
+      int(render_target_cache_.msaa_2x_no_attachments_supported()), int(edram_fragment_shader_interlock),
+      render_target_cache_.draw_resolution_scale_x(), render_target_cache_.draw_resolution_scale_y());
+  if (!REXCVAR_GET(dump_shaders).empty()) {
+    std::filesystem::path p2_dir = std::filesystem::absolute(REXCVAR_GET(dump_shaders));
+    std::filesystem::create_directories(p2_dir);
+    FILE* p2_file = rex::filesystem::OpenFile(p2_dir / "p2_translator_inputs.txt", "w");
+    if (p2_file) {
+      std::fputs(p3_inputs.c_str(), p2_file);
+      fclose(p2_file);
+    }
+  }
+  if (!REXCVAR_GET(precompiled_shaders_path).empty()) {
+    P3LoadTable(REXCVAR_GET(precompiled_shaders_path), XXH3_64bits(p3_inputs.data(), p3_inputs.size()));
+  }
+
   if (edram_fragment_shader_interlock) {
     std::vector<uint8_t> depth_only_fragment_shader_code =
         shader_translator_->CreateDepthOnlyFragmentShader();
@@ -430,7 +785,17 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   pipeline_storage_file_flush_needed_ = false;
   // 'XEPS'.
   const uint32_t pipeline_storage_magic = 0x53504558;
+#if REX_PLATFORM_NX
+  // N4 idea 3: key the storage with a float-control revision (bits 8+) and the RTE state actually
+  // used by the translator, so descriptions stored under a different float-control setup are not reused.
+  constexpr uint32_t kNxFloatControlRevision = 1;
+  const uint32_t pipeline_storage_magic_api =
+      (edram_fragment_shader_interlock ? 1u : 0u) | (kNxFloatControlRevision << 8) |
+      (command_processor_.GetVulkanDevice()->properties().shaderRoundingModeRTEFloat32 ? 0x10000u
+                                                                                      : 0u);
+#else
   const uint32_t pipeline_storage_magic_api = edram_fragment_shader_interlock ? 1u : 0u;
+#endif
   const uint32_t pipeline_storage_version_swapped = rex::byte_swap(
       std::max(PipelineDescription::kVersion, SpirvShaderTranslator::Modification::kVersion));
   struct {
@@ -804,6 +1169,9 @@ void VulkanPipelineCache::Shutdown() {
     }
     creation_threads_.clear();
   }
+  // DS2: P4 saves happen on a background timer; flush anything pending if we get here.
+  g_p4_stop = true;
+  if (g_p4_dirty.exchange(false)) P4SaveCache(command_processor_.GetVulkanDevice());
   {
     std::lock_guard<std::mutex> lock(creation_request_lock_);
     while (!creation_queue_.empty()) {
@@ -1236,11 +1604,56 @@ bool VulkanPipelineCache::TranslateAnalyzedShader(SpirvShaderTranslator& transla
                                                   VulkanShader::VulkanTranslation& translation) {
   VulkanShader& shader = static_cast<VulkanShader&>(translation.shader());
 
+  // P3: precompiled table first; a miss falls through to runtime translation with a SHADER_MISS row.
+  bool p3_hit = false;
+  P3Table& p3 = p3_table();
+  if (p3.active) {
+    auto h = p3.entries.find(shader.ucode_data_hash());
+    if (h != p3.entries.end()) {
+      auto m = h->second.find(translation.modification());
+      if (m != h->second.end()) {
+        const P3Entry& e = m->second;
+        std::vector<uint8_t> spirv(e.spirv_size);
+        std::vector<uint8_t> rec(size_t(e.texture_count) * 3 + size_t(e.sampler_count) * 5 + 1);
+        bool read_ok;
+        {
+          std::lock_guard<std::mutex> lock(p3.fp_mutex);
+          read_ok = std::fseek(p3.fp, long(e.spirv_offset), SEEK_SET) == 0 &&
+                    std::fread(spirv.data(), 1, spirv.size(), p3.fp) == spirv.size() &&
+                    std::fseek(p3.fp, long(e.records_offset), SEEK_SET) == 0 &&
+                    std::fread(rec.data(), 1, rec.size() - 1, p3.fp) == rec.size() - 1;
+        }
+        if (read_ok) {
+          p3_hit = SpirvShaderTranslator::P3AdoptPrecompiled(
+              translation, std::move(spirv), rec.data(), e.texture_count,
+              rec.data() + 3 * e.texture_count, e.sampler_count);
+        } else {
+          REXGPU_ERROR("P3_TABLE_FAIL blob read {:016X} {:016X}", shader.ucode_data_hash(),
+                       translation.modification());
+        }
+      }
+    }
+    if (p3_hit) {
+      uint64_t n = p3.hits.fetch_add(1, std::memory_order_relaxed) + 1;
+      REXGPU_INFO("SHADER_HIT {:016X} {:016X} n={}", shader.ucode_data_hash(),
+                  translation.modification(), n);
+    } else {
+      p3.misses.fetch_add(1, std::memory_order_relaxed);
+      REXGPU_INFO("SHADER_MISS {:016X} {:016X} {}", shader.ucode_data_hash(),
+                  translation.modification(),
+                  shader.type() == xenos::ShaderType::kVertex ? "vert" : "frag");
+    }
+  }
+
   // Perform translation.
   // If this fails the shader will be marked as invalid and ignored later.
-  if (!translator.TranslateAnalyzedShader(translation)) {
+  if (!p3_hit && !translator.TranslateAnalyzedShader(translation)) {
     REXGPU_ERROR("Shader {:016X} translation failed; marking as ignored", shader.ucode_data_hash());
     return false;
+  }
+  // P2 (offline shaders): dump the translated SPIR-V (same naming as the D3D12 path's dump).
+  if (!REXCVAR_GET(dump_shaders).empty()) {
+    translation.Dump(REXCVAR_GET(dump_shaders), "vk");
   }
   if (translation.GetOrCreateShaderModule() == VK_NULL_HANDLE) {
     return false;
@@ -3480,8 +3893,31 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
   const VkDevice device = vulkan_device->device();
   VkPipeline pipeline;
-  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1,
+#if REX_PLATFORM_NX
+  {
+    uint64_t n3b_modules[5];
+    for (uint32_t i = 0; i < shader_stage_count; ++i) {
+      n3b_modules[i] = uint64_t(shader_stages[i].module);
+    }
+    if (rex_nx_n3b_pipeline(
+            creation_arguments.vertex_shader->shader().ucode_data_hash(),
+            creation_arguments.pixel_shader
+                ? creation_arguments.pixel_shader->shader().ucode_data_hash()
+                : 0,
+            uint32_t(description.geometry_shader), n3b_modules, shader_stage_count)) {
+      return false;  // N3b experiment: pipeline withheld (env N3B_SKIP)
+    }
+  }
+#endif
+  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, P4GetPipelineCache(vulkan_device), 1,
                                                          &pipeline_create_info, nullptr, &pipeline);
+  if (create_result == VK_SUCCESS) {
+    P4AfterPipeline(vulkan_device, creation_arguments.vertex_shader->shader().ucode_data_hash(),
+                    creation_arguments.pixel_shader
+                        ? creation_arguments.pixel_shader->shader().ucode_data_hash()
+                        : 0);
+    P7Warmup(vulkan_device, pipeline);  // P7: NX-only Eden workaround (cvar)
+  }
   if (create_result != VK_SUCCESS) {
     uint64_t ps_hash = creation_arguments.pixel_shader
                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()

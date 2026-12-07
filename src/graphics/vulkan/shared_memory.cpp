@@ -337,7 +337,12 @@ void VulkanSharedMemory::GetUsageMasks(Usage usage, VkPipelineStageFlags& stage_
   switch (usage) {
     case Usage::kComputeWrite:
       stage_mask = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-      access_mask = VK_ACCESS_SHADER_READ_BIT;
+      // C4 (ds2_switch_port, 2026-10-06): resolve copy shaders WRITE shared
+      // memory. With SHADER_READ only, the barrier leaving this usage has no
+      // write source access, so resolve writes are never made available to the
+      // following texture load (stale blocks on Intel Arc). Matches
+      // EdramBufferUsage::kComputeWrite (SHADER_WRITE).
+      access_mask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
       return;
     case Usage::kTransferDestination:
       stage_mask = VK_PIPELINE_STAGE_TRANSFER_BIT;

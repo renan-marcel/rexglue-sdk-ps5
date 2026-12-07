@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 /**
  * @file        codegen/project_recompiler.cpp
  * @brief       Project-level recompiler driving manifest-based multi-binary codegen
@@ -308,6 +310,12 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
   {
     auto execMod = runtime->kernel_state()->GetExecutableModule();
     auto bv = BinaryView::fromModule(*execMod->xex_module());
+    if (const char* dump = std::getenv("REX_DUMP_IMAGE")) {  // DS2 TU2 scan aid (local only)
+      for (const auto& sec : bv.sections()) {
+        auto f = std::fopen(fmt::format("{}.{:08X}.{}.bin", dump, sec.baseAddress, sec.executable ? "x" : "d").c_str(), "wb");
+        if (f) { std::fwrite(sec.data, 1, sec.size, f); std::fclose(f); }
+      }
+    }
 
     auto entry_display = make_display_name(targeted[0].config.filePath);
     RecompilerConfig cfg = std::move(targeted[0].config);

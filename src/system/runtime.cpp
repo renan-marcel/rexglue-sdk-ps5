@@ -120,6 +120,10 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
     return fail(X_STATUS_UNSUCCESSFUL, "memory init failed");
   }
 
+  if (config.memory_policy && !config.memory_policy(memory_.get())) {
+    return fail(X_STATUS_UNSUCCESSFUL, "explicit memory policy failed");
+  }
+
   export_resolver_ = std::make_unique<runtime::ExportResolver>();
 
   function_dispatcher_ =

@@ -80,6 +80,14 @@ uint32_t get_page_count(uint32_t value, uint32_t page_size, uint32_t page_size_s
  */
 
 static memory::Memory* active_memory_ = nullptr;
+// S4b-NX-PATCHED
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+#define REX_HEAP_PROTECT(...) NxHostProtect(__VA_ARGS__)
+#define REX_HEAP_COMMIT(...) NxHostCommit(__VA_ARGS__)
+#else
+#define REX_HEAP_PROTECT(...) rex::memory::Protect(__VA_ARGS__)
+#define REX_HEAP_COMMIT(...) rex::memory::AllocFixed(__VA_ARGS__)
+#endif
 
 void CrashDump() {
   static std::atomic<int> in_crash_dump(0);
@@ -157,6 +165,19 @@ bool Memory::Initialize() {
     return false;
   }
   mapping_base_ = views_.all_views[0];
+#elif REX_PLATFORM_NX
+  // N2 (Horizon): the OS picks the region address (AllocateAddressRegion inside
+  // CreateFileMappingHandle); a null-target MapFileView of offset 0 returns it and the
+  // canonical views are carved at that base.
+  {
+    auto* nx_base = reinterpret_cast<uint8_t*>(rex::memory::MapFileView(
+        mapping_, nullptr, 0, rex::memory::PageAccess::kReadWrite, 0));
+    mapping_base_ = (nx_base && !MapViews(nx_base)) ? nx_base : nullptr;
+  }
+  if (!mapping_base_) {
+    REXSYS_ERROR("Unable to map the guest views in the NX address region.");
+    return false;
+  }
 #else
   // Attempt to create our views. This may fail at the first address
   // we pick, so try a few times.
@@ -176,6 +197,19 @@ bool Memory::Initialize() {
 #endif
   virtual_membase_ = mapping_base_;
   physical_membase_ = mapping_base_ + 0x100000000ull;
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  // Watch + dirty bitmaps live in the host hole left by the untranslated 0x7F view.
+  if (!rex::memory::AllocFixed(virtual_membase_ + rex::nxmem::kSideTableOffset,
+                               rex::round_up(rex::nxmem::kSideTableBytes,
+                                             size_t(system_allocation_granularity_)),
+                               rex::memory::AllocationType::kReserveCommit,
+                               rex::memory::PageAccess::kReadWrite)) {
+    REXSYS_ERROR("NX memory model: side table allocation failed");
+    return false;
+  }
+  REXSYS_INFO("NX memory model ON: 4 canonical views, mirrors translated, MMIO by range check, "
+              "software write-watch");
+#endif
 
   REXSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",
               reinterpret_cast<uintptr_t>(virtual_membase_),
@@ -188,39 +222,75 @@ bool Memory::Initialize() {
                               0x40000000 - 0x01000000, 64 * 1024);
   heaps_.v80000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestXex, 0x80000000,
                               0x10000000, 64 * 1024);
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  heaps_.v90000000.Initialize(this, virtual_membase_ - 0x10000000, memory::HeapType::kGuestXex,
+                              0x90000000, 0x10000000, 4096);
+  heaps_.v90000000.nx_alias_kind_ = 2;
+#else
   heaps_.v90000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestXex, 0x90000000,
                               0x10000000, 4096);
+#endif
 
   // Prepare physical heaps.
   heaps_.physical.Initialize(this, physical_membase_, memory::HeapType::kGuestPhysical, 0x00000000,
                              0x20000000, 4096);
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  {
+    const uint32_t e0_hao = rex::memory::allocation_granularity() > 0x1000 ? 0x1000u : 0u;
+    heaps_.vA0000000.Initialize(this, physical_membase_ - 0xA0000000ull,
+                                memory::HeapType::kGuestPhysical, 0xA0000000, 0x20000000,
+                                64 * 1024, &heaps_.physical);
+    heaps_.vC0000000.Initialize(this, physical_membase_ - 0xC0000000ull,
+                                memory::HeapType::kGuestPhysical, 0xC0000000, 0x20000000,
+                                16 * 1024 * 1024, &heaps_.physical);
+    heaps_.vE0000000.Initialize(this, physical_membase_ + 0x1000 - e0_hao - 0xE0000000ull,
+                                memory::HeapType::kGuestPhysical, 0xE0000000, 0x1FD00000, 4096,
+                                &heaps_.physical);
+    heaps_.vA0000000.nx_alias_kind_ = 1;
+    heaps_.vC0000000.nx_alias_kind_ = 1;
+    heaps_.vE0000000.nx_alias_kind_ = 1;
+  }
+#else
   heaps_.vA0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xA0000000,
                               0x20000000, 64 * 1024, &heaps_.physical);
   heaps_.vC0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xC0000000,
                               0x20000000, 16 * 1024 * 1024, &heaps_.physical);
   heaps_.vE0000000.Initialize(this, virtual_membase_, memory::HeapType::kGuestPhysical, 0xE0000000,
                               0x1FD00000, 4096, &heaps_.physical);
+#endif
 
   // Protect the first and last 64kb of memory.
-  heaps_.v00000000.AllocFixed(0x00000000, 0x10000, 0x10000,
+  if (!(heaps_.v00000000.AllocFixed(0x00000000, 0x10000, 0x10000,
                               memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
                               !REXCVAR_GET(protect_zero)
                                   ? memory::kMemoryProtectRead | memory::kMemoryProtectWrite
-                                  : memory::kMemoryProtectNoAccess);
-  heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000, memory::kMemoryAllocationReserve,
-                             memory::kMemoryProtectNoAccess);
+                                  : memory::kMemoryProtectNoAccess))) {
+    REXSYS_ERROR("Memory initialization allocation failed");
+    return false;
+  }
+  if (!(heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000, memory::kMemoryAllocationReserve,
+                             memory::kMemoryProtectNoAccess))) {
+    REXSYS_ERROR("Memory initialization allocation failed");
+    return false;
+  }
 
   // GPU writeback.
   // 0xC... is physical, 0x7F... is virtual. We may need to overlay these.
-  heaps_.vC0000000.AllocFixed(0xC0000000, 0x01000000, 32,
+  if (!(heaps_.vC0000000.AllocFixed(0xC0000000, 0x01000000, 32,
                               memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
-                              memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
+                              memory::kMemoryProtectRead | memory::kMemoryProtectWrite))) {
+    REXSYS_ERROR("Memory initialization allocation failed");
+    return false;
+  }
 
   // Pre-commit the physical memory range so the GPU can access it
   // without page faults. Reference: xenia-canary 5f5be0668.
-  rex::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.heap_size(),
+  if (!(rex::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.heap_size(),
                           rex::memory::AllocationType::kCommit,
-                          rex::memory::PageAccess::kReadWrite);
+                          rex::memory::PageAccess::kReadWrite))) {
+    REXSYS_ERROR("Memory initialization allocation failed");
+    return false;
+  }
 
   // Install MMIO handler for physical address translation and MMIO ranges
   mmio_handler_ = runtime::MMIOHandler::Install(
@@ -235,19 +305,12 @@ bool Memory::Initialize() {
 
   // ?
   uint32_t unk_phys_alloc;
-  heaps_.vA0000000.Alloc(0x340000, 64 * 1024, memory::kMemoryAllocationReserve,
-                         memory::kMemoryProtectNoAccess, true, &unk_phys_alloc);
+  if (!(heaps_.vA0000000.Alloc(0x340000, 64 * 1024, memory::kMemoryAllocationReserve,
+                         memory::kMemoryProtectNoAccess, true, &unk_phys_alloc))) {
+    REXSYS_ERROR("Memory initialization allocation failed");
+    return false;
+  }
 
-  // Allocate region at start of XEX range. Title 544307D5 explicitly
-  // accesses 0x8000001C and expects a specific constant value.
-  // Reference: xenia-canary 78f97f8ff.
-  uint32_t unknown_xex_range;
-  heaps_.v80000000.Alloc(0x40000, 4 * 1024, memory::kMemoryAllocationCommit,
-                         memory::kMemoryProtectRead | memory::kMemoryProtectWrite, false,
-                         &unknown_xex_range);
-
-  uint32_t value_to_write = rex::byte_swap(uint32_t(0x2a6e3f38));
-  std::memcpy(TranslateVirtual(0x80000000 + 0x1C), &value_to_write, sizeof(uint32_t));
 
   return true;
 }
@@ -364,6 +427,12 @@ int Memory::MapViews(uint8_t* mapping_base) {
   // side if system allocation granularity is bigger than 4 KB.
   uint64_t granularity_mask = ~uint64_t(system_allocation_granularity_ - 1);
   for (size_t n = 0; n < rex::countof(map_info); n++) {
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+    // Mirrors (0x7F, 0x90, 0xA0, 0xC0, 0xE0) are address translation, never a second mapping.
+    if (n == 2 || n == 4 || n == 5 || n == 6 || n == 7) {
+      continue;
+    }
+#endif
     views_.all_views[n] = reinterpret_cast<uint8_t*>(rex::memory::MapFileView(
         mapping_, mapping_base + map_info[n].virtual_address_start,
         map_info[n].virtual_address_end - map_info[n].virtual_address_start + 1,
@@ -516,11 +585,17 @@ bool Memory::AddVirtualMappedRange(uint32_t virtual_address, uint32_t mask, uint
       reinterpret_cast<uintptr_t>(range_start) & ~(uintptr_t(host_page_size) - 1));
   const size_t aligned_length =
       rex::round_up(size_t(range_start - aligned_start) + size, host_page_size);
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  // MMIO is an explicit range check in the load/store helpers; nothing is protected.
+  (void)aligned_start;
+  (void)aligned_length;
+#else
   if (!rex::memory::AllocFixed(aligned_start, aligned_length, rex::memory::AllocationType::kCommit,
                                rex::memory::PageAccess::kNoAccess)) {
     REXSYS_ERROR("Unable to map range; commit/protect failed");
     return false;
   }
+#endif
   // The MMIO registration keeps the caller's original size - only the host
   // reservation is rounded.
   return mmio_handler_->RegisterRange(virtual_address, mask, size, context, read_callback,
@@ -919,6 +994,11 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
   if (page_size_ >= host_page_size) {
     return true;
   }
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  if (nx_alias_kind_) {
+    return true;
+  }
+#endif
 
   // The global critical region guards the watch flags read below and must
   // already be held by the caller (AcquireHostPageReconcileLock), acquired
@@ -1006,7 +1086,7 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
   const auto flush_run = [&](uint32_t run_last_page) {
     const size_t run_length = (size_t(run_last_page - run_first_page) + 1) * host_page_size;
     uint8_t* const run_pointer = heap_host_base + size_t(run_first_page) * host_page_size;
-    if (!rex::memory::Protect(run_pointer, run_length, run_access, nullptr)) {
+    if (!REX_HEAP_PROTECT(run_pointer, run_length, run_access, nullptr)) {
       REXSYS_ERROR("BaseHeap::SyncHostPageAccess failed for heap {:08X} host pages {}-{}",
                    heap_base_, run_first_page, run_last_page);
       return false;
@@ -1152,11 +1232,11 @@ bool BaseHeap::Save(stream::ByteStream* stream) {
       void* addr = TranslateRelative(i << page_size_shift_);
 
       memory::PageAccess old_access;
-      memory::Protect(addr, page_size_, memory::PageAccess::kReadWrite, &old_access);
+      REX_HEAP_PROTECT(addr, page_size_, memory::PageAccess::kReadWrite, &old_access);
 
       stream->Write(addr, page_size_);
 
-      memory::Protect(addr, page_size_, old_access, nullptr);
+      REX_HEAP_PROTECT(addr, page_size_, old_access, nullptr);
     }
   }
 
@@ -1198,14 +1278,14 @@ bool BaseHeap::Restore(stream::ByteStream* stream) {
     if (!reconcile_host_pages) {
       // Commit the memory if it isn't already. We do not need to reserve any
       // memory, as the mapping has already taken care of that.
-      rex::memory::AllocFixed(addr, page_size_, memory::AllocationType::kCommit,
+      REX_HEAP_COMMIT(addr, page_size_, memory::AllocationType::kCommit,
                               memory::PageAccess::kReadWrite);
       // Read into memory with R/W protection, then restore the saved
       // protection.
       // TODO(DrChat): read compressed with snappy.
-      rex::memory::Protect(addr, page_size_, memory::PageAccess::kReadWrite, nullptr);
+      REX_HEAP_PROTECT(addr, page_size_, memory::PageAccess::kReadWrite, nullptr);
       stream->Read(addr, page_size_);
-      rex::memory::Protect(addr, page_size_, page_access, nullptr);
+      REX_HEAP_PROTECT(addr, page_size_, page_access, nullptr);
       continue;
     }
 
@@ -1220,7 +1300,7 @@ bool BaseHeap::Restore(stream::ByteStream* stream) {
         uint32_t(((uint64_t(i) << page_size_shift_) + host_address_offset_) / host_page_size);
     if (host_page != writable_host_page) {
       uint8_t* host_page_pointer = membase_ + heap_base_ + size_t(host_page) * host_page_size;
-      if (!rex::memory::AllocFixed(host_page_pointer, host_page_size,
+      if (!REX_HEAP_COMMIT(host_page_pointer, host_page_size,
                                    memory::AllocationType::kCommit,
                                    memory::PageAccess::kReadWrite)) {
         REXSYS_ERROR("BaseHeap::Restore failed to make host page {} writable", host_page);
@@ -1348,7 +1428,7 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
                           ? rex::memory::AllocationType::kCommit
                           : rex::memory::AllocationType::kReserve;
     void* result =
-        rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+        REX_HEAP_COMMIT(TranslateRelative(start_page_number << page_size_shift_),
                                 page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
     if (!result) {
       REXSYS_ERROR("BaseHeap::AllocFixed failed to alloc range from host");
@@ -1511,7 +1591,7 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
                           ? rex::memory::AllocationType::kCommit
                           : rex::memory::AllocationType::kReserve;
     void* result =
-        rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+        REX_HEAP_COMMIT(TranslateRelative(start_page_number << page_size_shift_),
                                 page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
     if (!result) {
       REXSYS_ERROR("BaseHeap::Alloc failed to alloc range from host");
@@ -1621,7 +1701,7 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
     // it. It's possible this is some virtual/physical stuff where the GPU
     // still can access it.
     if (REXCVAR_GET(protect_on_release)) {
-      if (!rex::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
+      if (!REX_HEAP_PROTECT(TranslateRelative(base_page_number << page_size_shift_),
                                 base_page_entry.region_page_count << page_size_shift_,
                                 rex::memory::PageAccess::kNoAccess, nullptr)) {
         REXSYS_WARN("BaseHeap::Release failed due to host VirtualProtect failure");
@@ -1703,7 +1783,7 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
   if (page_size_ >= memory_->system_page_size_) {
     const uint32_t page_count = end_page_number - start_page_number + 1;
     memory::PageAccess old_protect_access;
-    if (!rex::memory::Protect(TranslateRelative(start_page_number << page_size_shift_),
+    if (!REX_HEAP_PROTECT(TranslateRelative(start_page_number << page_size_shift_),
                               page_count << page_size_shift_, ToPageAccess(protect),
                               old_protect ? &old_protect_access : nullptr)) {
       REXSYS_ERROR("BaseHeap::Protect failed due to host VirtualProtect failure");
@@ -2159,17 +2239,24 @@ void PhysicalHeap::EnableAccessCallbacks(uint32_t physical_address, uint32_t len
       }
     } else {
       if (protect_system_page_first != UINT32_MAX) {
-        rex::memory::Protect(protect_base + protect_system_page_first * system_page_size_,
+        REX_HEAP_PROTECT(protect_base + protect_system_page_first * system_page_size_,
                              (i - protect_system_page_first) * system_page_size_, protect_access);
         protect_system_page_first = UINT32_MAX;
       }
     }
   }
   if (protect_system_page_first != UINT32_MAX) {
-    rex::memory::Protect(protect_base + protect_system_page_first * system_page_size_,
+    REX_HEAP_PROTECT(protect_base + protect_system_page_first * system_page_size_,
                          (system_page_last + 1 - protect_system_page_first) * system_page_size_,
                          protect_access);
   }
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  {
+    const uint64_t bias =
+        uint64_t(membase_ + heap_base_ - memory_->physical_membase()) >> rex::nxmem::kPageShift;
+    memory_->NxSyncWatchBits(bias + system_page_first, bias + system_page_last);
+  }
+#endif
 }
 
 bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> global_lock_locked_once,
@@ -2300,7 +2387,7 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
         }
       } else {
         if (unprotect_system_page_first != UINT32_MAX) {
-          rex::memory::Protect(protect_base + unprotect_system_page_first * system_page_size_,
+          REX_HEAP_PROTECT(protect_base + unprotect_system_page_first * system_page_size_,
                                (i - unprotect_system_page_first) * system_page_size_,
                                rex::memory::PageAccess::kReadWrite);
           unprotect_system_page_first = UINT32_MAX;
@@ -2308,7 +2395,7 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
       }
     }
     if (unprotect_system_page_first != UINT32_MAX) {
-      rex::memory::Protect(protect_base + unprotect_system_page_first * system_page_size_,
+      REX_HEAP_PROTECT(protect_base + unprotect_system_page_first * system_page_size_,
                            (system_page_last + 1 - unprotect_system_page_first) * system_page_size_,
                            rex::memory::PageAccess::kReadWrite);
     }
@@ -2325,6 +2412,13 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
     }
     system_page_flags_[i].notify_on_invalidation &= mask;
   }
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+  {
+    const uint64_t bias =
+        uint64_t(membase_ + heap_base_ - memory_->physical_membase()) >> rex::nxmem::kPageShift;
+    memory_->NxSyncWatchBits(bias + system_page_first, bias + system_page_last);
+  }
+#endif
 
   return true;
 }
@@ -2347,6 +2441,74 @@ bool PhysicalHeap::IsHostPageWriteWatched(uint32_t host_page_number) const {
           (uint64_t(1) << (host_page_number & 63))) != 0;
 }
 
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+bool BaseHeap::NxHostProtect(void* p, size_t len, rex::memory::PageAccess a,
+                             rex::memory::PageAccess* old) {
+  if (nx_alias_kind_) {
+    if (old) {
+      *old = rex::memory::PageAccess::kReadWrite;
+    }
+    return true;  // mirrors never carry host protection
+  }
+  return rex::memory::Protect(p, len, a, old);
+}
+
+void* BaseHeap::NxHostCommit(void* p, size_t len, rex::memory::AllocationType t,
+                             rex::memory::PageAccess a) {
+  if (nx_alias_kind_ == 1) {
+    return p;  // canonical physical range is committed once at init
+  }
+  if (nx_alias_kind_ == 2) {
+    a = rex::memory::PageAccess::kReadWrite;  // never narrow the canonical 0x80 pages
+  }
+  return rex::memory::AllocFixed(p, len, t, a);
+}
+
+void Memory::NxSyncWatchBits(uint64_t page_first, uint64_t page_last) {
+  uint64_t* bm = nx_watch_bitmap();
+  PhysicalHeap* hs[3] = {&heaps_.vA0000000, &heaps_.vC0000000, &heaps_.vE0000000};
+  for (uint64_t p = page_first; p <= page_last && p < rex::nxmem::kBitmapPages; ++p) {
+    bool watched = false;
+    for (PhysicalHeap* h : hs) {
+      BaseHeap* b = h;
+      const int64_t bias =
+          int64_t(b->membase_ + b->heap_base_ - physical_membase_) >> rex::nxmem::kPageShift;
+      const int64_t local = int64_t(p) - bias;
+      if (local >= 0 && local <= int64_t(UINT32_MAX) && b->IsHostPageWriteWatched(uint32_t(local))) {
+        watched = true;
+        break;
+      }
+    }
+    const uint64_t bit = uint64_t(1) << (p & 63);
+    if (watched) {
+      __atomic_fetch_or(&bm[p >> 6], bit, __ATOMIC_RELAXED);
+    } else {
+      __atomic_fetch_and(&bm[p >> 6], ~bit, __ATOMIC_RELAXED);
+    }
+  }
+}
+
+void Memory::NxWatchHit(uint32_t guest_address, uint32_t length) {
+  const uint64_t off = rex::nxmem::HostOffset(guest_address);
+  if (off < rex::nxmem::kPhysBase || !length) {
+    return;
+  }
+  const uint64_t rel = off - rex::nxmem::kPhysBase;
+  rex::nxmem::MarkDirty(virtual_membase_, guest_address, length);
+  PhysicalHeap* hs[3] = {&heaps_.vA0000000, &heaps_.vC0000000, &heaps_.vE0000000};
+  for (PhysicalHeap* h : hs) {
+    const uint8_t* heap_host0 = h->TranslateRelative<const uint8_t*>(0);
+    const int64_t heap_rel = int64_t((physical_membase_ + rel) - heap_host0);
+    if (heap_rel < 0 || heap_rel >= int64_t(h->heap_size())) {
+      continue;
+    }
+    // Same call the access-violation path makes (unwatch_exact_range = false).
+    h->TriggerCallbacks(rex::thread::global_critical_region::AcquireDirect(),
+                        h->heap_base() + uint32_t(heap_rel), length, true, false);
+  }
+}
+#endif
+
 uint32_t PhysicalHeap::GetPhysicalAddress(uint32_t address) const {
   assert_true(address >= heap_base_);
   address -= heap_base_;
@@ -2358,3 +2520,19 @@ uint32_t PhysicalHeap::GetPhysicalAddress(uint32_t address) const {
 }
 
 }  // namespace rex::memory
+
+#if defined(REX_NX_MEMORY_MODEL) && REX_NX_MEMORY_MODEL
+namespace rex::nxmem {
+void WatchHit(uint32_t guest_address, uint32_t length) {
+  rex::memory::active_memory_->NxWatchHit(guest_address, length);
+}
+bool MmioLoad(uint32_t guest_address, uint32_t* out_value) {
+  auto* h = rex::runtime::MMIOHandler::global_handler();
+  return h && h->CheckLoad(guest_address, out_value);
+}
+bool MmioStore(uint32_t guest_address, uint32_t value) {
+  auto* h = rex::runtime::MMIOHandler::global_handler();
+  return h && h->CheckStore(guest_address, value);
+}
+}  // namespace rex::nxmem
+#endif

@@ -173,10 +173,10 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
 
   switch (instr.vector_opcode) {
     case ucode::AluVectorOpcode::kAdd: {
+      auto&& p3_seq_2 = (GetOperandComponents(operand_storage[0], instr.vector_operands[0],
+                               used_result_components));
       return builder_->createNoContractionBinOp(
-          spv::OpFAdd, result_type,
-          GetOperandComponents(operand_storage[0], instr.vector_operands[0],
-                               used_result_components),
+          spv::OpFAdd, result_type, p3_seq_2,
           GetOperandComponents(operand_storage[1], instr.vector_operands[1],
                                used_result_components));
     }
@@ -297,17 +297,17 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
         } else {
           maxa_operand_0_w = operand_0;
         }
+        auto&& p3_seq_58 = (builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+                                                     GLSLstd450Floor,
+                                                     builder_->createNoContractionBinOp(
+                                                         spv::OpFAdd, type_float_, maxa_operand_0_w,
+                                                         builder_->makeFloatConstant(0.5f))));
+        auto&& p3_seq_59 = (builder_->makeFloatConstant(-256.0f));
         builder_->createStore(
             builder_->createUnaryOp(
                 spv::OpConvertFToS, type_int_,
                 builder_->createTriBuiltinCall(
-                    type_float_, ext_inst_glsl_std_450_, GLSLstd450NClamp,
-                    builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
-                                                     GLSLstd450Floor,
-                                                     builder_->createNoContractionBinOp(
-                                                         spv::OpFAdd, type_float_, maxa_operand_0_w,
-                                                         builder_->makeFloatConstant(0.5f))),
-                    builder_->makeFloatConstant(-256.0f), builder_->makeFloatConstant(255.0f))),
+                    type_float_, ext_inst_glsl_std_450_, GLSLstd450NClamp, p3_seq_58, p3_seq_59, builder_->makeFloatConstant(255.0f))),
             var_main_address_register_);
       }
       if (!used_result_components) {
@@ -400,16 +400,16 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
     case ucode::AluVectorOpcode::kSgt:
     case ucode::AluVectorOpcode::kSge:
     case ucode::AluVectorOpcode::kSne:
+      { auto&& p3_seq_1 = (GetOperandComponents(operand_storage[0], instr.vector_operands[0],
+                                                     used_result_components));
       return builder_->createTriOp(
           spv::OpSelect, result_type,
           builder_->createBinOp(spv::Op(kOps[size_t(instr.vector_opcode)]),
-                                type_bool_vectors_[used_result_component_count - 1],
-                                GetOperandComponents(operand_storage[0], instr.vector_operands[0],
-                                                     used_result_components),
+                                type_bool_vectors_[used_result_component_count - 1], p3_seq_1,
                                 GetOperandComponents(operand_storage[1], instr.vector_operands[1],
                                                      used_result_components)),
           const_float_vectors_1_[used_result_component_count - 1],
-          const_float_vectors_0_[used_result_component_count - 1]);
+          const_float_vectors_0_[used_result_component_count - 1]); }
 
     case ucode::AluVectorOpcode::kFrc:
     case ucode::AluVectorOpcode::kTrunc:
@@ -422,17 +422,17 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
     case ucode::AluVectorOpcode::kCndEq:
     case ucode::AluVectorOpcode::kCndGe:
     case ucode::AluVectorOpcode::kCndGt:
-      return builder_->createTriOp(
-          spv::OpSelect, result_type,
-          builder_->createBinOp(spv::Op(kOps[size_t(instr.vector_opcode)]),
+      { auto&& p3_seq_2 = (builder_->createBinOp(spv::Op(kOps[size_t(instr.vector_opcode)]),
                                 type_bool_vectors_[used_result_component_count - 1],
                                 GetOperandComponents(operand_storage[0], instr.vector_operands[0],
                                                      used_result_components),
-                                const_float_vectors_0_[used_result_component_count - 1]),
-          GetOperandComponents(operand_storage[1], instr.vector_operands[1],
-                               used_result_components),
-          GetOperandComponents(operand_storage[2], instr.vector_operands[2],
+                                const_float_vectors_0_[used_result_component_count - 1]));
+      auto&& p3_seq_3 = (GetOperandComponents(operand_storage[1], instr.vector_operands[1],
                                used_result_components));
+      return builder_->createTriOp(
+          spv::OpSelect, result_type, p3_seq_2, p3_seq_3,
+          GetOperandComponents(operand_storage[2], instr.vector_operands[2],
+                               used_result_components)); }
 
     case ucode::AluVectorOpcode::kDp4:
     case ucode::AluVectorOpcode::kDp3:
@@ -465,9 +465,10 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
         spv::Id product = builder_->createNoContractionBinOp(
             spv::OpFMul, type_float_, operand_components[0], operand_components[1]);
         if (different & (1 << i)) {
+          auto&& p3_seq_3 = (GetAbsoluteOperand(operand_components[0], instr.vector_operands[0]));
           // Shader Model 3: +0 or denormal * anything = +-0.
           product = ZeroIfAnyOperandIsZero(
-              product, GetAbsoluteOperand(operand_components[0], instr.vector_operands[0]),
+              product, p3_seq_3,
               GetAbsoluteOperand(operand_components[1], instr.vector_operands[1]));
         }
         if (!i) {
@@ -520,11 +521,11 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
 
       spv::Id ma_z_result[4] = {}, ma_yx_result[4] = {};
 
+      auto&& p3_seq_60 = (builder_->createBinOp(spv::OpFOrdGreaterThanEqual, type_bool_,
+                                                      operand_abs[2], operand_abs[0]));
       // Check if the major axis is Z (abs(z) >= abs(x) && abs(z) >= abs(y)).
       SpirvBuilder::IfBuilder ma_z_if(
-          builder_->createBinOp(spv::OpLogicalAnd, type_bool_,
-                                builder_->createBinOp(spv::OpFOrdGreaterThanEqual, type_bool_,
-                                                      operand_abs[2], operand_abs[0]),
+          builder_->createBinOp(spv::OpLogicalAnd, type_bool_, p3_seq_60,
                                 builder_->createBinOp(spv::OpFOrdGreaterThanEqual, type_bool_,
                                                       operand_abs[2], operand_abs[1])),
           spv::SelectionControlMaskNone, *builder_);
@@ -543,9 +544,9 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
                                                    operand_neg[0], operand[0]);
           }
           if (used_result_components & 0b1000) {
+            auto&& p3_seq_61 = (builder_->makeFloatConstant(5.0f));
             // id = z < 0.0 ? 5.0 : 4.0
-            ma_z_result[3] = builder_->createTriOp(spv::OpSelect, type_float_, z_is_neg,
-                                                   builder_->makeFloatConstant(5.0f),
+            ma_z_result[3] = builder_->createTriOp(spv::OpSelect, type_float_, z_is_neg, p3_seq_61,
                                                    builder_->makeFloatConstant(4.0f));
           }
         }
@@ -573,9 +574,9 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
               // tc = y < 0.0 ? -z : z
               ma_y_result[0] = builder_->createTriOp(spv::OpSelect, type_float_, y_is_neg,
                                                      operand_neg[2], operand[2]);
+              auto&& p3_seq_62 = (builder_->makeFloatConstant(3.0f));
               // id = y < 0.0 ? 3.0 : 2.0
-              ma_y_result[3] = builder_->createTriOp(spv::OpSelect, type_float_, y_is_neg,
-                                                     builder_->makeFloatConstant(3.0f),
+              ma_y_result[3] = builder_->createTriOp(spv::OpSelect, type_float_, y_is_neg, p3_seq_62,
                                                      builder_->makeFloatConstant(2.0f));
             }
           }
@@ -684,11 +685,11 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
         }
       }
       spv::Op op = spv::Op(kOps[size_t(instr.vector_opcode)]);
+      auto&& p3_seq_63 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, operands_w[0], const_float_0_));
       // p0 = src0.w == 0.0 && src1.w op 0.0
       builder_->createStore(
           builder_->createBinOp(
-              spv::OpLogicalAnd, type_bool_,
-              builder_->createBinOp(spv::OpFOrdEqual, type_bool_, operands_w[0], const_float_0_),
+              spv::OpLogicalAnd, type_bool_, p3_seq_63,
               builder_->createBinOp(op, type_bool_, operands_w[1], const_float_0_)),
           var_main_predicate_);
       predicate_written = true;
@@ -702,9 +703,9 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
       for (uint32_t i = 0; i < 2; ++i) {
         operands_x[i] = builder_->createCompositeExtract(operands[i], type_float_, 0);
       }
+      auto&& p3_seq_64 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, operands_x[0], const_float_0_));
       spv::Id condition = builder_->createBinOp(
-          spv::OpLogicalAnd, type_bool_,
-          builder_->createBinOp(spv::OpFOrdEqual, type_bool_, operands_x[0], const_float_0_),
+          spv::OpLogicalAnd, type_bool_, p3_seq_64,
           builder_->createBinOp(op, type_bool_, operands_x[1], const_float_0_));
       return builder_->createNoContractionBinOp(
           spv::OpFAdd, type_float_,
@@ -717,12 +718,12 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
     case ucode::AluVectorOpcode::kKillGt:
     case ucode::AluVectorOpcode::kKillGe:
     case ucode::AluVectorOpcode::kKillNe: {
+      auto&& p3_seq_4 = (GetOperandComponents(operand_storage[0], instr.vector_operands[0], 0b1111));
       KillPixel(
           builder_->createUnaryOp(
               spv::OpAny, type_bool_,
               builder_->createBinOp(
-                  spv::Op(kOps[size_t(instr.vector_opcode)]), type_bool4_,
-                  GetOperandComponents(operand_storage[0], instr.vector_operands[0], 0b1111),
+                  spv::Op(kOps[size_t(instr.vector_opcode)]), type_bool4_, p3_seq_4,
                   GetOperandComponents(operand_storage[1], instr.vector_operands[1], 0b1111))),
           memexport_eM_potentially_written_before);
       return const_float_0_;
@@ -757,9 +758,10 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
         result_y = builder_->createNoContractionBinOp(spv::OpFMul, type_float_, operands_y[0],
                                                       operands_y[1]);
         if (!(instr.vector_operands[0].GetIdenticalComponents(instr.vector_operands[1]) & 0b0010)) {
+          auto&& p3_seq_5 = (GetAbsoluteOperand(operands_y[0], instr.vector_operands[0]));
           // Shader Model 3: +0 or denormal * anything = +-0.
           result_y = ZeroIfAnyOperandIsZero(
-              result_y, GetAbsoluteOperand(operands_y[0], instr.vector_operands[0]),
+              result_y, p3_seq_5,
               GetAbsoluteOperand(operands_y[1], instr.vector_operands[1]));
         }
       }
@@ -880,9 +882,9 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
     }
     case ucode::AluScalarOpcode::kAddsPrev:
     case ucode::AluScalarOpcode::kSubsPrev: {
+      auto&& p3_seq_6 = (GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001));
       return builder_->createNoContractionBinOp(
-          spv::Op(kOps[size_t(instr.scalar_opcode)]), type_float_,
-          GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001),
+          spv::Op(kOps[size_t(instr.scalar_opcode)]), type_float_, p3_seq_6,
           builder_->createLoad(var_main_previous_scalar_, spv::NoPrecision));
     }
     case ucode::AluScalarOpcode::kMuls: {
@@ -890,8 +892,9 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
       GetOperandScalarXY(operand_storage[0], instr.scalar_operands[0], a, b);
       spv::Id result = builder_->createNoContractionBinOp(spv::OpFMul, type_float_, a, b);
       if (a != b) {
+        auto&& p3_seq_7 = (GetAbsoluteOperand(a, instr.scalar_operands[0]));
         // Shader Model 3: +0 or denormal * anything = +-0.
-        result = ZeroIfAnyOperandIsZero(result, GetAbsoluteOperand(a, instr.scalar_operands[0]),
+        result = ZeroIfAnyOperandIsZero(result, p3_seq_7,
                                         GetAbsoluteOperand(b, instr.scalar_operands[0]));
       }
       return result;
@@ -900,8 +903,9 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
       spv::Id a = GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001);
       spv::Id ps = builder_->createLoad(var_main_previous_scalar_, spv::NoPrecision);
       spv::Id result = builder_->createNoContractionBinOp(spv::OpFMul, type_float_, a, ps);
+      auto&& p3_seq_8 = (GetAbsoluteOperand(a, instr.scalar_operands[0]));
       // Shader Model 3: +0 or denormal * anything = +-0.
-      return ZeroIfAnyOperandIsZero(result, GetAbsoluteOperand(a, instr.scalar_operands[0]),
+      return ZeroIfAnyOperandIsZero(result, p3_seq_8,
                                     builder_->createUnaryBuiltinCall(
                                         type_float_, ext_inst_glsl_std_450_, GLSLstd450FAbs, ps));
     }
@@ -978,14 +982,14 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
         } else {
           maxa_address = a;
         }
+        auto&& p3_seq_65 = (builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+                                                     GLSLstd450Floor, maxa_address));
+        auto&& p3_seq_66 = (builder_->makeFloatConstant(-256.0f));
         builder_->createStore(
             builder_->createUnaryOp(
                 spv::OpConvertFToS, type_int_,
                 builder_->createTriBuiltinCall(
-                    type_float_, ext_inst_glsl_std_450_, GLSLstd450NClamp,
-                    builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
-                                                     GLSLstd450Floor, maxa_address),
-                    builder_->makeFloatConstant(-256.0f), builder_->makeFloatConstant(255.0f))),
+                    type_float_, ext_inst_glsl_std_450_, GLSLstd450NClamp, p3_seq_65, p3_seq_66, builder_->makeFloatConstant(255.0f))),
             var_main_address_register_);
       }
       if (a == b) {
@@ -1028,22 +1032,22 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
       spv::Id result = builder_->createUnaryBuiltinCall(
           type_float_, ext_inst_glsl_std_450_, GLSLstd450Log2,
           GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001));
-      return builder_->createTriOp(spv::OpSelect, type_float_,
-                                   builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                         builder_->makeFloatConstant(-INFINITY)),
+      auto&& p3_seq_67 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                         builder_->makeFloatConstant(-INFINITY)));
+      return builder_->createTriOp(spv::OpSelect, type_float_, p3_seq_67,
                                    builder_->makeFloatConstant(-FLT_MAX), result);
     }
     case ucode::AluScalarOpcode::kRcpc: {
       spv::Id result = builder_->createNoContractionBinOp(
           spv::OpFDiv, type_float_, const_float_1_,
           GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001));
-      result = builder_->createTriOp(spv::OpSelect, type_float_,
-                                     builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                           builder_->makeFloatConstant(-INFINITY)),
+      auto&& p3_seq_68 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                           builder_->makeFloatConstant(-INFINITY)));
+      result = builder_->createTriOp(spv::OpSelect, type_float_, p3_seq_68,
                                      builder_->makeFloatConstant(-FLT_MAX), result);
-      return builder_->createTriOp(spv::OpSelect, type_float_,
-                                   builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                         builder_->makeFloatConstant(INFINITY)),
+      auto&& p3_seq_69 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                         builder_->makeFloatConstant(INFINITY)));
+      return builder_->createTriOp(spv::OpSelect, type_float_, p3_seq_69,
                                    builder_->makeFloatConstant(FLT_MAX), result);
     }
     case ucode::AluScalarOpcode::kRcpf: {
@@ -1054,12 +1058,12 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
                                      builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
                                                            builder_->makeFloatConstant(INFINITY)),
                                      const_float_0_, result);
+      auto&& p3_seq_70 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                           builder_->makeFloatConstant(-INFINITY)));
+      auto&& p3_seq_71 = (builder_->makeUintConstant(uint32_t(INT32_MIN)));
       // Can't create -0.0f with makeFloatConstant due to float comparison
       // internally, cast to bit pattern.
-      result = builder_->createTriOp(spv::OpSelect, type_uint_,
-                                     builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                           builder_->makeFloatConstant(-INFINITY)),
-                                     builder_->makeUintConstant(uint32_t(INT32_MIN)),
+      result = builder_->createTriOp(spv::OpSelect, type_uint_, p3_seq_70, p3_seq_71,
                                      builder_->createUnaryOp(spv::OpBitcast, type_uint_, result));
       return builder_->createUnaryOp(spv::OpBitcast, type_float_, result);
     }
@@ -1072,13 +1076,13 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
       spv::Id result = builder_->createUnaryBuiltinCall(
           type_float_, ext_inst_glsl_std_450_, GLSLstd450InverseSqrt,
           GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001));
-      result = builder_->createTriOp(spv::OpSelect, type_float_,
-                                     builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                           builder_->makeFloatConstant(-INFINITY)),
+      auto&& p3_seq_72 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                           builder_->makeFloatConstant(-INFINITY)));
+      result = builder_->createTriOp(spv::OpSelect, type_float_, p3_seq_72,
                                      builder_->makeFloatConstant(-FLT_MAX), result);
-      return builder_->createTriOp(spv::OpSelect, type_float_,
-                                   builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                         builder_->makeFloatConstant(INFINITY)),
+      auto&& p3_seq_73 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                         builder_->makeFloatConstant(INFINITY)));
+      return builder_->createTriOp(spv::OpSelect, type_float_, p3_seq_73,
                                    builder_->makeFloatConstant(FLT_MAX), result);
     }
     case ucode::AluScalarOpcode::kRsqf: {
@@ -1089,12 +1093,12 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
                                      builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
                                                            builder_->makeFloatConstant(INFINITY)),
                                      const_float_0_, result);
+      auto&& p3_seq_74 = (builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
+                                                           builder_->makeFloatConstant(-INFINITY)));
+      auto&& p3_seq_75 = (builder_->makeUintConstant(uint32_t(INT32_MIN)));
       // Can't create -0.0f with makeFloatConstant due to float comparison
       // internally, cast to bit pattern.
-      result = builder_->createTriOp(spv::OpSelect, type_uint_,
-                                     builder_->createBinOp(spv::OpFOrdEqual, type_bool_, result,
-                                                           builder_->makeFloatConstant(-INFINITY)),
-                                     builder_->makeUintConstant(uint32_t(INT32_MIN)),
+      result = builder_->createTriOp(spv::OpSelect, type_uint_, p3_seq_74, p3_seq_75,
                                      builder_->createUnaryOp(spv::OpBitcast, type_uint_, result));
       return builder_->createUnaryOp(spv::OpBitcast, type_float_, result);
     }
@@ -1170,9 +1174,10 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
       spv::Id result =
           builder_->createNoContractionBinOp(spv::OpFMul, type_float_, operand_0, operand_1);
       if (!(instr.scalar_operands[0].GetIdenticalComponents(instr.scalar_operands[1]) & 0b0001)) {
+        auto&& p3_seq_9 = (GetAbsoluteOperand(operand_0, instr.scalar_operands[0]));
         // Shader Model 3: +0 or denormal * anything = +-0.
         result =
-            ZeroIfAnyOperandIsZero(result, GetAbsoluteOperand(operand_0, instr.scalar_operands[0]),
+            ZeroIfAnyOperandIsZero(result, p3_seq_9,
                                    GetAbsoluteOperand(operand_1, instr.scalar_operands[1]));
       }
       return result;
@@ -1181,9 +1186,9 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
     case ucode::AluScalarOpcode::kAddsc1:
     case ucode::AluScalarOpcode::kSubsc0:
     case ucode::AluScalarOpcode::kSubsc1: {
+      auto&& p3_seq_10 = (GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001));
       return builder_->createNoContractionBinOp(
-          spv::Op(kOps[size_t(instr.scalar_opcode)]), type_float_,
-          GetOperandComponents(operand_storage[0], instr.scalar_operands[0], 0b0001),
+          spv::Op(kOps[size_t(instr.scalar_opcode)]), type_float_, p3_seq_10,
           GetOperandComponents(operand_storage[1], instr.scalar_operands[1], 0b0001));
     }
 

@@ -899,7 +899,17 @@ void XThread::SetActiveCpu(uint8_t cpu_index) {
       thread_->set_affinity_mask(uint64_t(1) << cpu_index);
     }
   } else {
+#if REX_PLATFORM_NX
+    // N2: Horizon gives the application 3 cores; guest affinity is not applied (host threads
+    // float, threading_posix.cpp). Warn once: DS2 sets affinity continuously (Eden run13:
+    // 1,269,818 of these lines in 120 s, each a flushed SD write).
+    static std::atomic<bool> warned_few_cores{false};
+    if (!warned_few_cores.exchange(true)) {
+      REXSYS_WARN("Too few processor cores - scheduling will be wonky");
+    }
+#else
     REXSYS_WARN("Too few processor cores - scheduling will be wonky");
+#endif
   }
 }
 

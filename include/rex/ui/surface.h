@@ -13,6 +13,7 @@
 #include <cstdint>
 
 #include <rex/assert.h>
+#include <rex/platform.h>
 
 namespace rex {
 namespace ui {
@@ -36,6 +37,9 @@ class Surface {
     kTypeIndex_Win32Hwnd,
     // macOS — CAMetalLayer presented via MoltenVK (VK_EXT_metal_surface).
     kTypeIndex_CAMetalLayer,
+#if REX_PLATFORM_NX
+    kTypeIndex_ViNN,  // N2: nn::vi layer (VK_NN_vi_surface)
+#endif
   };
   using TypeFlags = uint32_t;
   enum : TypeFlags {
@@ -44,6 +48,9 @@ class Surface {
     kTypeFlag_XcbWindow = TypeFlags(1) << kTypeIndex_XcbWindow,
     kTypeFlag_Win32Hwnd = TypeFlags(1) << kTypeIndex_Win32Hwnd,
     kTypeFlag_CAMetalLayer = TypeFlags(1) << kTypeIndex_CAMetalLayer,
+#if REX_PLATFORM_NX
+    kTypeFlag_ViNN = TypeFlags(1) << kTypeIndex_ViNN,
+#endif
   };
 
   Surface(const Surface& surface) = delete;

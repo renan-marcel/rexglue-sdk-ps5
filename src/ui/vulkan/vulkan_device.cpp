@@ -40,6 +40,14 @@ REXCVAR_DEFINE_BOOL(vulkan_require_fill_mode_non_solid, !REX_PLATFORM_MAC, "UI/V
                     "Require fillModeNonSolid support for Vulkan GPU emulation (disable to "
                     "allow fallback to solid fill for line/point polygon modes)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#if REX_PLATFORM_NX
+// N4 idea 1 (NX only): mask shaderRoundingModeRTEFloat32 so the unchanged SPIR-V translator
+// (spirv_translator.cpp features_.rounding_mode_rte_float32 gate) declares no RoundingModeRTE.
+// Same output as a driver that does not report RTE (NFS NX native path: no float controls).
+REXCVAR_DEFINE_BOOL(vulkan_nx_disable_rte, true, "UI/Vulkan",
+                    "NX: report shaderRoundingModeRTEFloat32 as unsupported (no RTE in guest SPIR-V)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#endif
 
 namespace rex {
 namespace ui {
@@ -702,6 +710,12 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     XE_UI_VULKAN_PROPERTY_2(properties_1_2_KHR_shader_float_controls,
                             shaderDenormFlushToZeroFloat32);
     XE_UI_VULKAN_PROPERTY_2(properties_1_2_KHR_shader_float_controls, shaderRoundingModeRTEFloat32);
+#if REX_PLATFORM_NX
+    if (REXCVAR_GET(vulkan_nx_disable_rte) && device->properties_.shaderRoundingModeRTEFloat32) {
+      device->properties_.shaderRoundingModeRTEFloat32 = false;
+      REXLOG_INFO("* shaderRoundingModeRTEFloat32 masked (vulkan_nx_disable_rte)");
+    }
+#endif
   }
 
   if (ext_EXT_fragment_shader_interlock) {

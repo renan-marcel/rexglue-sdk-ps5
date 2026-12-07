@@ -71,6 +71,8 @@ struct RuntimeConfig {
   std::function<std::unique_ptr<system::IAudioSystem>(runtime::FunctionDispatcher*)> audio_factory;
   std::function<std::unique_ptr<system::IInputSystem>(bool tool_mode)> input_factory;
   std::function<void(Runtime*, system::KernelState*)> kernel_init;
+  // Explicit caller-owned memory policy, absent by default. Never inferred from addresses.
+  std::function<bool(memory::Memory*)> memory_policy;
   bool tool_mode = false;
 };
 

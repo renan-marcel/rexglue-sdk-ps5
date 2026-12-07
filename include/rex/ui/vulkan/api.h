@@ -57,6 +57,17 @@
 #endif
 #endif
 
+#if REX_PLATFORM_NX
+// N1: nn::vi surface (VK_NN_vi_surface); vulkan.nss is linked directly, so vulkan.hpp's
+// dlopen-based DynamicLoader is compiled out.
+#ifndef VK_USE_PLATFORM_VI_NN
+#define VK_USE_PLATFORM_VI_NN
+#endif
+#ifndef VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL
+#define VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL 0
+#endif
+#endif
+
 #if REX_PLATFORM_MAC
 #ifndef VK_USE_PLATFORM_METAL_EXT
 #define VK_USE_PLATFORM_METAL_EXT

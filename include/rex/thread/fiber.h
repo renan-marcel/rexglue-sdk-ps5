@@ -64,6 +64,13 @@ struct Fiber {
   bool is_thread_fiber_ = false;
 
   static void Trampoline();
+#elif REX_PLATFORM_NX
+  // N2: nn::os fibers. nx_fiber_ is an nn::os::FiberType (nullptr = the thread's own context).
+  void* nx_fiber_ = nullptr;
+  void* stack_ = nullptr;
+  void (*entry_)(void*) = nullptr;
+  void* arg_ = nullptr;
+  bool is_thread_fiber_ = false;
 #endif
 };
 

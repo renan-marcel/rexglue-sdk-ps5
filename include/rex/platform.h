@@ -38,6 +38,9 @@
 #elif defined(__gnu_linux__)
 #define REX_PLATFORM_GNU_LINUX 1
 #define REX_PLATFORM_LINUX 1
+#elif defined(__NX__) || defined(__HORIZON__)
+// N1 (2026-10-06): Nintendo Switch / Horizon (official NX SDK, nx-clang).
+#define REX_PLATFORM_NX 1
 #else
 #error Unsupported target OS.
 #endif
@@ -58,6 +61,9 @@
 #endif
 #ifndef REX_PLATFORM_LINUX
 #define REX_PLATFORM_LINUX 0
+#endif
+#ifndef REX_PLATFORM_NX
+#define REX_PLATFORM_NX 0
 #endif
 
 #if defined(__clang__)

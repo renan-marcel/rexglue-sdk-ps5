@@ -9,9 +9,45 @@
 #include <rex/platform.h>
 #include <rex/thread.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX, "This file is POSIX-only");
 
 #include <signal.h>
+#if REX_PLATFORM_NX
+#include <nn/os/os_Thread.h>
+#include <nn/nn_TimeSpan.h>
+#include <cstdlib>
+#include <cstring>
+#endif
+#if REX_PLATFORM_NX
+namespace {
+// N4 idea 4 (NX only, env REX_NX_THREAD_PRIO=1, read once): NFS NX layout. Every host thread starts
+// at nn::os LowestThreadPriority (31), the time-sliced kernel level; audio and GPU workers are raised
+// by name; the app main/presenter thread keeps DefaultThreadPriority (16). Off = N2 behaviour.
+bool NxPrioEnabled() {
+  static const bool enabled = [] {
+    const char* v = std::getenv("REX_NX_THREAD_PRIO");
+    return v && v[0] == '1';
+  }();
+  return enabled;
+}
+int NxPrioForName(const char* name) {
+  // Prefix match: XThread names carry a handle suffix and the pthread name is cut to 15 chars
+  // (p1_prio_on logged 0 exact matches).
+  auto is = [name](const char* p) { return !std::strncmp(name, p, std::strlen(p)); };
+  if (is("Audio Worker") || is("XMA Decoder")) return 15;
+  if (is("GPU Commands") || is("GPU VSync")) return 17;
+  return -1;
+}
+// svcGetThreadPriority(0x0C) on the current-thread pseudo handle: the kernel priority, to verify
+// the nn::os -> kernel mapping on the running system. Returns 0xFFFFFFFF on failure.
+uint32_t NxKernelPriority() {
+  register uint64_t x0 asm("x0");
+  register uint64_t x1 asm("x1") = 0xFFFF8000ull;
+  asm volatile("svc 0xC" : "=r"(x0), "+r"(x1) : : "x2", "x3", "x4", "x5", "x6", "x7", "memory");
+  return x0 == 0 ? uint32_t(x1) : 0xFFFFFFFFu;
+}
+}  // namespace
+#endif
 
 #include <atomic>
 #include <array>
@@ -178,13 +214,20 @@ void EnableAffinityConfiguration() {}
 uint32_t current_thread_system_id() {
 #if defined(__APPLE__)
   return static_cast<uint32_t>(pthread_mach_thread_np(pthread_self()));
+#elif REX_PLATFORM_NX
+  // N2: Horizon has no gettid; the nn::os thread id is the system id.
+  return static_cast<uint32_t>(nn::os::GetThreadId(nn::os::GetCurrentThread()));
 #else
   return static_cast<uint32_t>(syscall(SYS_gettid));
 #endif
 }
 
 void MaybeYield() {
+#if REX_PLATFORM_NX
+  nn::os::SleepThread(nn::TimeSpan::FromNanoSeconds(0));  // N2: yields across cores/priorities
+#else
   sched_yield();
+#endif
   __sync_synchronize();
 }
 
@@ -655,7 +698,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
       pthread_attr_destroy(&attr);
       return false;
     }
-    if (params.initial_priority != 0) {
+    if (params.initial_priority != 0 && !REX_PLATFORM_NX) {  // N2: no SCHED_FIFO on Horizon
       sched_param sched{};
       sched.sched_priority = params.initial_priority + 1;
       if (pthread_attr_setschedpolicy(&attr, SCHED_FIFO) != 0) {
@@ -741,6 +784,15 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #endif
 #if REX_PLATFORM_ANDROID
       SetAndroidPreApi26Name(name);
+#endif
+#if REX_PLATFORM_NX
+      if (NxPrioEnabled() && nn_thread_) {
+        const int p = NxPrioForName(name.c_str());
+        if (p >= 0) {
+          nn::os::ChangeThreadPriority(nn_thread_, p);
+        }
+        REXLOG_INFO("N4_PRIO name={} user={}", name, p);
+      }
 #endif
     }
   }
@@ -833,6 +885,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
 
   void set_priority(int new_priority) {
     WaitStarted();
+#if REX_PLATFORM_NX
+    (void)new_priority;  // N2: one priority for every host thread on Horizon (see ThreadStartRoutine)
+    return;
+#endif
     sched_param param{};
     param.sched_priority = new_priority;
     int result = pthread_setschedparam(thread_, SCHED_FIFO, &param);
@@ -868,7 +924,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return;
     }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || REX_PLATFORM_NX
     // macOS has no sigqueue/pthread_sigqueue; pthread_kill delivers the signal
     // without the sigval payload.
     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadUserCallback));
@@ -1027,6 +1083,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #endif
   }
   pthread_t thread_;
+#if REX_PLATFORM_NX
+  nn::os::ThreadType* nn_thread_ = nullptr;  // N4: set by ThreadStartRoutine before start is published
+#endif
   bool signaled_;
   int exit_code_;
   State state_;             // Protected by state_mutex_
@@ -1399,10 +1458,15 @@ class PosixThread : public PosixConditionHandle<Thread> {
 thread_local PosixThread* current_thread_ = nullptr;
 
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
-#if !REX_PLATFORM_ANDROID
+#if !REX_PLATFORM_ANDROID && !REX_PLATFORM_NX
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
+#endif
+#if REX_PLATFORM_NX
+  // N2: let Horizon place this thread on any application core.
+  nn::os::SetThreadCoreMask(nn::os::GetCurrentThread(), nn::os::IdealCoreDontCare,
+                            nn::os::GetThreadAvailableCoreMask());
 #endif
   set_current_thread_name("");
 
@@ -1417,6 +1481,19 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
 
   current_thread_ = thread;
   current_thread_condition_ = &thread->handle_;
+#if REX_PLATFORM_NX
+  thread->handle_.nn_thread_ = nn::os::GetCurrentThread();
+  if (NxPrioEnabled()) {
+    static std::atomic<int> n4_probe_count{0};
+    const uint32_t k_before = NxKernelPriority();
+    nn::os::ChangeThreadPriority(nn::os::GetCurrentThread(), nn::os::LowestThreadPriority);
+    if (n4_probe_count.fetch_add(1) < 2) {
+      REXLOG_INFO("N4_PRIO_MAP user_default={} kernel_default={} user_lowest={} kernel_lowest={}",
+                  nn::os::DefaultThreadPriority, k_before, nn::os::LowestThreadPriority,
+                  NxKernelPriority());
+    }
+  }
+#endif
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;

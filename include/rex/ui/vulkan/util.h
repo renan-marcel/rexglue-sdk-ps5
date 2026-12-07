@@ -15,6 +15,14 @@
 
 #include <rex/math.h>
 #include <rex/ui/vulkan/device.h>
+#if REX_PLATFORM_NX
+// N3b (NX only, app-defined in nx_main.cpp): SPIR-V census + optional per-module rewrite before
+// vkCreateShaderModule, module/pipeline bookkeeping after; experiments selected by env at run time.
+extern "C" const uint32_t* rex_nx_n3b_shader_code(const uint32_t* code, size_t* size_bytes);
+extern "C" void rex_nx_n3b_shader_module(uint64_t module);
+extern "C" int rex_nx_n3b_pipeline(uint64_t vs_hash, uint64_t ps_hash, uint32_t geom,
+                                    const uint64_t* modules, uint32_t module_count);
+#endif
 
 namespace rex {
 namespace ui {
@@ -144,12 +152,25 @@ inline VkShaderModule CreateShaderModule(const VulkanDevice* const vulkan_device
   shader_module_create_info.flags = 0;
   shader_module_create_info.codeSize = code_size_bytes;
   shader_module_create_info.pCode = code;
+#if REX_PLATFORM_NX  // N3b: Windows token stream unchanged (#else is the original)
+  shader_module_create_info.pCode =
+      rex_nx_n3b_shader_code(code, &shader_module_create_info.codeSize);
+  VkShaderModule shader_module;
+  const VkShaderModule result = vulkan_device->functions().vkCreateShaderModule(
+                                    vulkan_device->device(), &shader_module_create_info, nullptr,
+                                    &shader_module) == VK_SUCCESS
+                                    ? shader_module
+                                    : VK_NULL_HANDLE;
+  rex_nx_n3b_shader_module(uint64_t(result));
+  return result;
+#else
   VkShaderModule shader_module;
   return vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(),
                                                          &shader_module_create_info, nullptr,
                                                          &shader_module) == VK_SUCCESS
              ? shader_module
              : VK_NULL_HANDLE;
+#endif
 }
 
 VkPipeline CreateComputePipeline(const VulkanDevice* vulkan_device, VkPipelineLayout layout,

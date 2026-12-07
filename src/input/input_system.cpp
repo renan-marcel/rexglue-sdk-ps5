@@ -321,6 +321,14 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
   return any_connected ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
 }
 
+#if REX_PLATFORM_NX
+// P6: nn::hid Npad driver (src/input/nx/nx_hid_input_driver_nx.cpp, platform archive). Weak, so a
+// link without that unit keeps the N2 behaviour (NOP input) instead of failing.
+namespace nx {
+__attribute__((weak)) std::unique_ptr<InputDriver> CreateNxHidInputDriver();
+}  // namespace nx
+#endif
+
 std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
   auto input = std::make_unique<InputSystem>(nullptr);
 
@@ -334,12 +342,23 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
     }
 #endif
 
+#if !REX_PLATFORM_NX  // N2: no SDL on Horizon; the NOP driver below is the NX input until nn::hid lands
     if (REXCVAR_GET(input_backend) == "sdl") {
       auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);
       if (sdl_driver->Setup() == X_STATUS_SUCCESS) {
         input->AddDriver(std::move(sdl_driver));
       }
     }
+#endif
+
+#if REX_PLATFORM_NX
+    if (nx::CreateNxHidInputDriver) {
+      auto nx_driver = nx::CreateNxHidInputDriver();
+      if (nx_driver && nx_driver->Setup() == X_STATUS_SUCCESS) {
+        input->AddDriver(std::move(nx_driver));
+      }
+    }
+#endif
 
     // MnK driver (keyboard/mouse -> controller emulation)
     auto mnk_driver = std::make_unique<mnk::MnkInputDriver>(nullptr, 0);

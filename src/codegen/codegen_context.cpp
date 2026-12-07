@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 /**
  * @file        rexcodegen/codegen_context.cpp
  *
@@ -67,6 +69,12 @@ Result<CodegenContext> CodegenContext::Create(const std::filesystem::path& confi
   }
 
   ctx.binary_ = BinaryView::fromModule(*module);
+  if (const char* dump = std::getenv("REX_DUMP_IMAGE")) {  // DS2 TU2 scan aid (local only)
+    for (const auto& sec : ctx.binary_.sections()) {
+      auto f = std::fopen(fmt::format("{}.{:08X}.{}.bin", dump, sec.baseAddress, sec.executable ? "x" : "d").c_str(), "wb");
+      if (f) { std::fwrite(sec.data, 1, sec.size, f); std::fclose(f); }
+    }
+  }
   ctx.resolver_ = runtime.export_resolver();
 
   REXCODEGEN_TRACE("Loaded XEX: base=0x{:08X}, size=0x{:X}, entry=0x{:08X}",

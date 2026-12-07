@@ -10,18 +10,27 @@
 #include <rex/chrono/clock.h>
 #include <rex/platform.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX, "This file is POSIX-only");
 
 #include <sys/time.h>
 
 #ifdef __APPLE__
 #include <mach/mach_time.h>
 #endif
+#if REX_PLATFORM_NX
+#include <nn/os.h>
+#endif
 
 namespace rex::chrono {
 
 uint64_t Clock::host_tick_frequency_platform() {
-#ifdef __APPLE__
+#if REX_PLATFORM_NX
+  // N3: Horizon's libc has no CLOCK_MONOTONIC_RAW (clock_getres/clock_gettime return -1: Eden
+  // r4_clock CLOCK_PROBE), which made this 1e9/0 and the tick count an uninitialised timespec,
+  // so the guest clock ran on garbage (vblank storm: 570,609,396 vblanks in ~40 s, r3).
+  // The system tick and its frequency are a consistent pair (19.2 MHz).
+  return uint64_t(nn::os::GetSystemTickFrequency());
+#elif defined(__APPLE__)
   mach_timebase_info_data_t info;
   mach_timebase_info(&info);
   return (uint64_t)((1000000000ull * (uint64_t)info.denom) / (uint64_t)info.numer);
@@ -37,7 +46,9 @@ uint64_t Clock::host_tick_frequency_platform() {
 }
 
 uint64_t Clock::host_tick_count_platform() {
-#ifdef __APPLE__
+#if REX_PLATFORM_NX
+  return uint64_t(nn::os::GetSystemTick().GetInt64Value());
+#elif defined(__APPLE__)
   // mach_absolute_time() returns raw hardware ticks; host_tick_frequency_platform()
   // expresses the rate of these same ticks via mach_timebase_info.
   // clock_gettime(CLOCK_MONOTONIC_RAW) returns nanoseconds, which would be

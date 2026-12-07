@@ -763,8 +763,8 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
         interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
         id_vector_temp_.clear();
         id_vector_temp_.push_back(rectangle_guest_vertex_index_int);
-        builder_->createStore(
-            builder_->createLoad(input_output_interpolators_[interpolator_index], spv::NoPrecision),
+        auto&& p3_seq_1 = (builder_->createLoad(input_output_interpolators_[interpolator_index], spv::NoPrecision));
+        builder_->createStore( p3_seq_1,
             builder_->createAccessChain(spv::StorageClassFunction,
                                         var_main_rectangle_interpolators_[interpolator_index],
                                         id_vector_temp_));
@@ -858,32 +858,32 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
             id_vector_temp_.clear();
             id_vector_temp_.push_back(
                 builder_->makeIntConstant(kSystemConstantVertexIndexLoadAddress));
-            spv::Id rectangle_vertex_index_address = builder_->createBinOp(
-                spv::OpIAdd, type_uint_,
-                builder_->createLoad(
+            auto&& p3_seq_2 = (builder_->createLoad(
                     builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
                                                 id_vector_temp_),
-                    spv::NoPrecision),
+                    spv::NoPrecision));
+            auto&& p3_seq_3 = (builder_->makeUintConstant(2));
+            spv::Id rectangle_vertex_index_address = builder_->createBinOp(
+                spv::OpIAdd, type_uint_, p3_seq_2,
                 builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, rectangle_vertex_index,
                                       builder_->createTriOp(spv::OpSelect, type_uint_,
-                                                            rectangle_vertex_index_is_32bit,
-                                                            builder_->makeUintConstant(2),
+                                                            rectangle_vertex_index_is_32bit, p3_seq_3,
                                                             builder_->makeUintConstant(1))));
             rectangle_loaded_vertex_index = LoadUint32FromSharedMemory(
                 builder_->createUnaryOp(spv::OpBitcast, type_int_,
                                         builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
                                                               rectangle_vertex_index_address,
                                                               builder_->makeUintConstant(2))));
+            auto&& p3_seq_5 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
+                                                                rectangle_vertex_index_address,
+                                                                builder_->makeUintConstant(2)));
+            auto&& p3_seq_4 = (builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, p3_seq_5,
+                                          builder_->makeUintConstant(3)));
             rectangle_loaded_vertex_index = builder_->createTriOp(
                 spv::OpSelect, type_uint_, rectangle_vertex_index_is_32bit,
                 rectangle_loaded_vertex_index,
                 builder_->createTriOp(
-                    spv::OpBitFieldUExtract, type_uint_, rectangle_loaded_vertex_index,
-                    builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_,
-                                          builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
-                                                                rectangle_vertex_index_address,
-                                                                builder_->makeUintConstant(2)),
-                                          builder_->makeUintConstant(3)),
+                    spv::OpBitFieldUExtract, type_uint_, rectangle_loaded_vertex_index, p3_seq_4,
                     builder_->makeUintConstant(16)));
             id_vector_temp_.clear();
             id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantVertexIndexEndian));
@@ -944,10 +944,10 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
       // The branch to the loop continuation already terminated the "then" side.
       if_not_last_guest_vertex.makeBeginElse(false);
       {
+        auto&& p3_seq_6 = (builder_->createUnaryOp(spv::OpBitcast, type_uint_,
+                                    builder_->createLoad(input_vertex_index_, spv::NoPrecision)));
         spv::Id rectangle_host_vertex_in_primitive = builder_->createBinOp(
-            spv::OpBitwiseAnd, type_uint_,
-            builder_->createUnaryOp(spv::OpBitcast, type_uint_,
-                                    builder_->createLoad(input_vertex_index_, spv::NoPrecision)),
+            spv::OpBitwiseAnd, type_uint_, p3_seq_6,
             builder_->makeUintConstant(3));
         spv::Id rectangle_host_vertex_is_synthetic =
             builder_->createBinOp(spv::OpIEqual, type_bool_, rectangle_host_vertex_in_primitive,
@@ -983,20 +983,20 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
           spv::Id edge_y =
               builder_->createBinOp(spv::OpFSub, type_float_, load_rectangle_position_xy(edge_1, 1),
                                     load_rectangle_position_xy(edge_0, 1));
+          auto&& p3_seq_7 = (builder_->createBinOp(spv::OpFMul, type_float_, edge_x, edge_x));
           edge_lengths[i] = builder_->createBinOp(
-              spv::OpFAdd, type_float_,
-              builder_->createBinOp(spv::OpFMul, type_float_, edge_x, edge_x),
+              spv::OpFAdd, type_float_, p3_seq_7,
               builder_->createBinOp(spv::OpFMul, type_float_, edge_y, edge_y));
         }
 
         spv::Id rectangle_vertex_indices[3];
+        auto&& p3_seq_9 = (builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool_,
+                                                        edge_lengths[0], edge_lengths[1]));
+        auto&& p3_seq_8 = (builder_->createBinOp(spv::OpLogicalAnd, type_bool_, p3_seq_9,
+                                  builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool_,
+                                                        edge_lengths[0], edge_lengths[2])));
         rectangle_vertex_indices[0] = builder_->createTriOp(
-            spv::OpSelect, type_int_,
-            builder_->createBinOp(spv::OpLogicalAnd, type_bool_,
-                                  builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool_,
-                                                        edge_lengths[0], edge_lengths[1]),
-                                  builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool_,
-                                                        edge_lengths[0], edge_lengths[2])),
+            spv::OpSelect, type_int_, p3_seq_8,
             const_int_0,
             builder_->createTriOp(spv::OpSelect, type_int_,
                                   builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool_,
@@ -1006,10 +1006,10 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
           spv::Id vertex_index_without_wrapping =
               builder_->createBinOp(spv::OpIAdd, type_int_, rectangle_vertex_indices[0],
                                     builder_->makeIntConstant(int(i)));
+          auto&& p3_seq_10 = (builder_->createBinOp(spv::OpSLessThan, type_bool_, vertex_index_without_wrapping,
+                                    const_int_3));
           rectangle_vertex_indices[i] = builder_->createTriOp(
-              spv::OpSelect, type_int_,
-              builder_->createBinOp(spv::OpSLessThan, type_bool_, vertex_index_without_wrapping,
-                                    const_int_3),
+              spv::OpSelect, type_int_, p3_seq_10,
               vertex_index_without_wrapping,
               builder_->createBinOp(spv::OpISub, type_int_, vertex_index_without_wrapping,
                                     const_int_3));
@@ -1109,10 +1109,10 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
                 id_vector_temp_.clear();
                 id_vector_temp_.push_back(builder_->makeIntConstant(int(member_index)));
                 id_vector_temp_.push_back(builder_->makeIntConstant(int(i)));
-                builder_->createStore(
-                    builder_->createTriOp(spv::OpSelect, type_float_,
+                auto&& p3_seq_11 = (builder_->createTriOp(spv::OpSelect, type_float_,
                                           rectangle_host_vertex_is_synthetic, value_synthetic,
-                                          value_original),
+                                          value_original));
+                builder_->createStore( p3_seq_11,
                     builder_->createAccessChain(spv::StorageClassOutput, output_per_vertex_,
                                                 id_vector_temp_));
               }
@@ -1290,6 +1290,43 @@ void SpirvShaderTranslator::PostTranslation() {
   }
 }
 
+bool SpirvShaderTranslator::P3AdoptPrecompiled(Shader::Translation& translation,
+                                               std::vector<uint8_t> spirv,
+                                               const uint8_t* texture_records, uint32_t texture_count,
+                                               const uint8_t* sampler_records,
+                                               uint32_t sampler_count) {
+  SpirvShader* spirv_shader = dynamic_cast<SpirvShader*>(&translation.shader());
+  if (!spirv_shader || spirv.empty() || (spirv.size() & 3)) {
+    return false;
+  }
+  if (!spirv_shader->bindings_setup_entered_.test_and_set(std::memory_order_relaxed)) {
+    spirv_shader->texture_bindings_.clear();
+    spirv_shader->texture_bindings_.reserve(texture_count);
+    for (uint32_t i = 0; i < texture_count; ++i) {
+      const uint8_t* r = texture_records + i * 3;
+      SpirvShader::TextureBinding& b = spirv_shader->texture_bindings_.emplace_back();
+      std::memset(&b, 0, sizeof(b));
+      b.fetch_constant = r[0];
+      b.dimension = xenos::FetchOpDimension(r[1]);
+      b.is_signed = r[2];
+      spirv_shader->used_texture_mask_ |= UINT32_C(1) << r[0];
+    }
+    spirv_shader->sampler_bindings_.clear();
+    spirv_shader->sampler_bindings_.reserve(sampler_count);
+    for (uint32_t i = 0; i < sampler_count; ++i) {
+      const uint8_t* r = sampler_records + i * 5;
+      SpirvShader::SamplerBinding& b = spirv_shader->sampler_bindings_.emplace_back();
+      b.fetch_constant = r[0];
+      b.mag_filter = xenos::TextureFilter(r[1]);
+      b.min_filter = xenos::TextureFilter(r[2]);
+      b.mip_filter = xenos::TextureFilter(r[3]);
+      b.aniso_filter = xenos::AnisoFilter(r[4]);
+    }
+  }
+  P3SetTranslatedBinary(translation, std::move(spirv));
+  return true;
+}
+
 void SpirvShaderTranslator::ProcessLabel(uint32_t cf_index) {
   if (cf_index == 0) {
     // 0 already added in the beginning.
@@ -1433,9 +1470,9 @@ void SpirvShaderTranslator::ProcessLoopEndInstruction(const ParsedLoopEndInstruc
 
   // Subtract 1 from the loop counter (will store later).
   spv::Id loop_count_stack_old = builder_->createLoad(var_main_loop_count_, spv::NoPrecision);
+  auto&& p3_seq_12 = (builder_->createCompositeExtract(loop_count_stack_old, type_uint_, 0));
   spv::Id loop_count =
-      builder_->createBinOp(spv::OpISub, type_uint_,
-                            builder_->createCompositeExtract(loop_count_stack_old, type_uint_, 0),
+      builder_->createBinOp(spv::OpISub, type_uint_, p3_seq_12,
                             builder_->makeUintConstant(1));
   spv::Id address_relative_stack_old =
       builder_->createLoad(var_main_loop_address_, spv::NoPrecision);
@@ -1501,14 +1538,14 @@ void SpirvShaderTranslator::ProcessLoopEndInstruction(const ParsedLoopEndInstruc
       spv::NoPrecision);
   spv::Id address_relative_old =
       builder_->createCompositeExtract(address_relative_stack_old, type_int_, 0);
+  auto&& p3_seq_13 = (builder_->createUnaryOp(spv::OpBitcast, type_int_, loop_constant));
+  auto&& p3_seq_14 = (builder_->makeIntConstant(16));
   builder_->createStore(
       builder_->createCompositeInsert(
           builder_->createBinOp(
               spv::OpIAdd, type_int_, address_relative_old,
               builder_->createTriOp(
-                  spv::OpBitFieldSExtract, type_int_,
-                  builder_->createUnaryOp(spv::OpBitcast, type_int_, loop_constant),
-                  builder_->makeIntConstant(16), builder_->makeIntConstant(8))),
+                  spv::OpBitFieldSExtract, type_int_, p3_seq_13, p3_seq_14, builder_->makeIntConstant(8))),
           address_relative_stack_old, type_int4_, 0),
       var_main_loop_address_);
   // Jump back to the beginning of the loop body.
@@ -1821,10 +1858,10 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
     spv::Id memexport_allowed_for_host_vertex_of_guest_primitive = spv::NoResult;
     if (host_vertex_shader_type == Shader::HostVertexShaderType::kPointListAsTriangleStrip ||
         host_vertex_shader_type == Shader::HostVertexShaderType::kRectangleListAsTriangleStrip) {
+      auto&& p3_seq_15 = (builder_->createUnaryOp(spv::OpBitcast, type_uint_,
+                                  builder_->createLoad(input_vertex_index_, spv::NoPrecision)));
       spv::Id host_vertex_in_guest_primitive = builder_->createBinOp(
-          spv::OpBitwiseAnd, type_uint_,
-          builder_->createUnaryOp(spv::OpBitcast, type_uint_,
-                                  builder_->createLoad(input_vertex_index_, spv::NoPrecision)),
+          spv::OpBitwiseAnd, type_uint_, p3_seq_15,
           builder_->makeUintConstant(3));
       if (host_vertex_shader_type == Shader::HostVertexShaderType::kPointListAsTriangleStrip) {
         // Only for one host vertex for the point.
@@ -1936,12 +1973,12 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
             builder_->createCompositeExtract(global_invocation_id, type_uint_, 1);
         spv::Id global_invocation_z =
             builder_->createCompositeExtract(global_invocation_id, type_uint_, 2);
+        auto&& p3_seq_16 = (builder_->createBinOp(spv::OpIMul, type_uint_, global_invocation_y,
+                                      builder_->makeUintConstant(kMemExportComputeDispatchX)));
         compute_vertex_processing_index = builder_->createBinOp(
             spv::OpIAdd, type_uint_, global_invocation_x,
             builder_->createBinOp(
-                spv::OpIAdd, type_uint_,
-                builder_->createBinOp(spv::OpIMul, type_uint_, global_invocation_y,
-                                      builder_->makeUintConstant(kMemExportComputeDispatchX)),
+                spv::OpIAdd, type_uint_, p3_seq_16,
                 builder_->createBinOp(spv::OpIMul, type_uint_, global_invocation_z,
                                       builder_->makeUintConstant(kMemExportComputeDispatchX *
                                                                  kMemExportComputeDispatchY))));
@@ -2038,12 +2075,12 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
           id_vector_temp_.clear();
           id_vector_temp_.push_back(
               builder_->makeIntConstant(kSystemConstantVertexIndexLoadAddress));
-          spv::Id vertex_index_address = builder_->createBinOp(
-              spv::OpIAdd, type_uint_,
-              builder_->createLoad(
+          auto&& p3_seq_17 = (builder_->createLoad(
                   builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
                                               id_vector_temp_),
-                  spv::NoPrecision),
+                  spv::NoPrecision));
+          spv::Id vertex_index_address = builder_->createBinOp(
+              spv::OpIAdd, type_uint_, p3_seq_17,
               builder_->createBinOp(
                   spv::OpShiftLeftLogical, type_uint_, vertex_index,
                   builder_->createTriOp(spv::OpSelect, type_uint_, vertex_index_is_32bit,
@@ -2055,15 +2092,15 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
               builder_->createUnaryOp(spv::OpBitcast, type_int_,
                                       builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
                                                             vertex_index_address, const_uint_2)));
+          auto&& p3_seq_19 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
+                                                              vertex_index_address, const_uint_2));
+          auto&& p3_seq_18 = (builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, p3_seq_19,
+                                        builder_->makeUintConstant(4 - 1)));
           // Extract the 16-bit index from the loaded 32 bits if needed.
           loaded_vertex_index = builder_->createTriOp(
               spv::OpSelect, type_uint_, vertex_index_is_32bit, loaded_vertex_index,
               builder_->createTriOp(
-                  spv::OpBitFieldUExtract, type_uint_, loaded_vertex_index,
-                  builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_,
-                                        builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
-                                                              vertex_index_address, const_uint_2),
-                                        builder_->makeUintConstant(4 - 1)),
+                  spv::OpBitFieldUExtract, type_uint_, loaded_vertex_index, p3_seq_18,
                   builder_->makeUintConstant(16)));
           // Endian-swap the loaded index.
           id_vector_temp_.clear();
@@ -2112,30 +2149,30 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
             id_vector_temp_.clear();
             id_vector_temp_.push_back(
                 builder_->makeIntConstant(kSystemConstantVertexIndexLoadAddress));
-            spv::Id vertex_index_address = builder_->createBinOp(
-                spv::OpIAdd, type_uint_,
-                builder_->createLoad(
+            auto&& p3_seq_20 = (builder_->createLoad(
                     builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
                                                 id_vector_temp_),
-                    spv::NoPrecision),
+                    spv::NoPrecision));
+            auto&& p3_seq_21 = (builder_->makeUintConstant(2));
+            spv::Id vertex_index_address = builder_->createBinOp(
+                spv::OpIAdd, type_uint_, p3_seq_20,
                 builder_->createBinOp(
                     spv::OpShiftLeftLogical, type_uint_, vertex_index,
-                    builder_->createTriOp(spv::OpSelect, type_uint_, compute_vertex_index_is_32bit,
-                                          builder_->makeUintConstant(2),
+                    builder_->createTriOp(spv::OpSelect, type_uint_, compute_vertex_index_is_32bit, p3_seq_21,
                                           builder_->makeUintConstant(1))));
             loaded_vertex_index = LoadUint32FromSharedMemory(builder_->createUnaryOp(
                 spv::OpBitcast, type_int_,
                 builder_->createBinOp(spv::OpShiftRightLogical, type_uint_, vertex_index_address,
                                       builder_->makeUintConstant(2))));
+            auto&& p3_seq_23 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, vertex_index_address,
+                                              builder_->makeUintConstant(2)));
+            auto&& p3_seq_22 = (builder_->createBinOp(
+                        spv::OpShiftLeftLogical, type_uint_, p3_seq_23,
+                        builder_->makeUintConstant(3)));
             loaded_vertex_index = builder_->createTriOp(
                 spv::OpSelect, type_uint_, compute_vertex_index_is_32bit, loaded_vertex_index,
                 builder_->createTriOp(
-                    spv::OpBitFieldUExtract, type_uint_, loaded_vertex_index,
-                    builder_->createBinOp(
-                        spv::OpShiftLeftLogical, type_uint_,
-                        builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, vertex_index_address,
-                                              builder_->makeUintConstant(2)),
-                        builder_->makeUintConstant(3)),
+                    spv::OpBitFieldUExtract, type_uint_, loaded_vertex_index, p3_seq_22,
                     builder_->makeUintConstant(16)));
             id_vector_temp_.clear();
             id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantVertexIndexEndian));
@@ -2168,16 +2205,16 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
               id_vector_temp_.clear();
               id_vector_temp_.push_back(
                   builder_->makeIntConstant(kSystemConstantVertexIndexLoadAddress));
+              auto&& p3_seq_24 = (builder_->createLoad(builder_->createAccessChain(
+                                                   spv::StorageClassUniform,
+                                                   uniform_system_constants_, id_vector_temp_),
+                                               spv::NoPrecision));
               loaded_vertex_index = LoadUint32FromSharedMemory(builder_->createUnaryOp(
                   spv::OpBitcast, type_int_,
                   builder_->createBinOp(
                       spv::OpIAdd, type_uint_,
                       builder_->createBinOp(
-                          spv::OpShiftRightLogical, type_uint_,
-                          builder_->createLoad(builder_->createAccessChain(
-                                                   spv::StorageClassUniform,
-                                                   uniform_system_constants_, id_vector_temp_),
-                                               spv::NoPrecision),
+                          spv::OpShiftRightLogical, type_uint_, p3_seq_24,
                           builder_->makeUintConstant(2)),
                       vertex_index)));
             }
@@ -2283,30 +2320,30 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
             id_vector_temp_.clear();
             id_vector_temp_.push_back(
                 builder_->makeIntConstant(kSystemConstantVertexIndexLoadAddress));
-            spv::Id vertex_index_address = builder_->createBinOp(
-                spv::OpIAdd, type_uint_,
-                builder_->createLoad(
+            auto&& p3_seq_25 = (builder_->createLoad(
                     builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
                                                 id_vector_temp_),
-                    spv::NoPrecision),
+                    spv::NoPrecision));
+            auto&& p3_seq_26 = (builder_->makeUintConstant(2));
+            spv::Id vertex_index_address = builder_->createBinOp(
+                spv::OpIAdd, type_uint_, p3_seq_25,
                 builder_->createBinOp(
                     spv::OpShiftLeftLogical, type_uint_, vertex_processing_index,
-                    builder_->createTriOp(spv::OpSelect, type_uint_, compute_vertex_index_is_32bit,
-                                          builder_->makeUintConstant(2),
+                    builder_->createTriOp(spv::OpSelect, type_uint_, compute_vertex_index_is_32bit, p3_seq_26,
                                           builder_->makeUintConstant(1))));
             loaded_vertex_index = LoadUint32FromSharedMemory(builder_->createUnaryOp(
                 spv::OpBitcast, type_int_,
                 builder_->createBinOp(spv::OpShiftRightLogical, type_uint_, vertex_index_address,
                                       builder_->makeUintConstant(2))));
+            auto&& p3_seq_28 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, vertex_index_address,
+                                              builder_->makeUintConstant(2)));
+            auto&& p3_seq_27 = (builder_->createBinOp(
+                        spv::OpShiftLeftLogical, type_uint_, p3_seq_28,
+                        builder_->makeUintConstant(3)));
             loaded_vertex_index = builder_->createTriOp(
                 spv::OpSelect, type_uint_, compute_vertex_index_is_32bit, loaded_vertex_index,
                 builder_->createTriOp(
-                    spv::OpBitFieldUExtract, type_uint_, loaded_vertex_index,
-                    builder_->createBinOp(
-                        spv::OpShiftLeftLogical, type_uint_,
-                        builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, vertex_index_address,
-                                              builder_->makeUintConstant(2)),
-                        builder_->makeUintConstant(3)),
+                    spv::OpBitFieldUExtract, type_uint_, loaded_vertex_index, p3_seq_27,
                     builder_->makeUintConstant(16)));
             id_vector_temp_.clear();
             id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantVertexIndexEndian));
@@ -2338,9 +2375,9 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
         SpirvBuilder::IfBuilder if_cp_indexed(cp_indexed, spv::SelectionControlDontFlattenMask,
                                               *builder_);
         {
+          auto&& p3_seq_29 = (builder_->makeUintConstant(3));
           spv::Id cp_count =
-              builder_->createTriOp(spv::OpSelect, type_uint_, triangle_cp_indexed,
-                                    builder_->makeUintConstant(3), builder_->makeUintConstant(4));
+              builder_->createTriOp(spv::OpSelect, type_uint_, triangle_cp_indexed, p3_seq_29, builder_->makeUintConstant(4));
           spv::Id cp_in_patch = builder_->createBinOp(spv::OpUMod, type_uint_,
                                                       compute_vertex_processing_index, cp_count);
           spv::Id patch_first_vertex_processing_index = builder_->createBinOp(
@@ -2600,9 +2637,9 @@ void SpirvShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
     id_vector_temp_.push_back(
         builder_->makeIntConstant(int(output_per_vertex_member_cull_distance_)));
     id_vector_temp_.push_back(builder_->makeIntConstant(int(cull_distance_next_component)));
-    builder_->createStore(
-        builder_->createTriOp(spv::OpSelect, type_float_, kill_vertex,
-                              builder_->makeFloatConstant(-1.0f), const_float_0_),
+    auto&& p3_seq_30 = (builder_->createTriOp(spv::OpSelect, type_float_, kill_vertex,
+                              builder_->makeFloatConstant(-1.0f), const_float_0_));
+    builder_->createStore( p3_seq_30,
         builder_->createAccessChain(spv::StorageClassOutput, output_per_vertex_, id_vector_temp_));
     ++cull_distance_next_component;
   } else if (kill_vertex != spv::NoResult) {
@@ -2643,16 +2680,16 @@ void SpirvShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
     id_vector_temp_.clear();
     id_vector_temp_.push_back(builder_->makeUintConstant(0b10));
     id_vector_temp_.push_back(builder_->makeUintConstant(0b01));
-    spv::Id point_vertex_positive = builder_->createBinOp(
-        spv::OpINotEqual, type_bool2_,
-        builder_->createBinOp(
-            spv::OpBitwiseAnd, type_uint2_,
-            builder_->smearScalar(spv::NoPrecision,
+    auto&& p3_seq_31 = (builder_->smearScalar(spv::NoPrecision,
                                   builder_->createUnaryOp(
                                       spv::OpBitcast, type_uint_,
                                       builder_->createLoad(input_vertex_index_, spv::NoPrecision)),
-                                  type_uint2_),
-            builder_->createCompositeConstruct(type_uint2_, id_vector_temp_)),
+                                  type_uint2_));
+    auto&& p3_seq_1 = (builder_->createBinOp(
+            spv::OpBitwiseAnd, type_uint2_, p3_seq_31,
+            builder_->createCompositeConstruct(type_uint2_, id_vector_temp_)));
+    spv::Id point_vertex_positive = builder_->createBinOp(
+        spv::OpINotEqual, type_bool2_, p3_seq_1,
         SpirvSmearScalarResultOrConstant(const_uint_0_, type_uint2_));
 
     // Load the point diameter in guest pixels, with the override from the
@@ -2671,17 +2708,17 @@ void SpirvShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
           builder_->createAccessChain(spv::StorageClassFunction,
                                       var_main_point_size_edge_flag_kill_vertex_, id_vector_temp_),
           spv::NoPrecision);
+      auto&& p3_seq_32 = (builder_->smearScalar(spv::NoPrecision,
+                                builder_->createBinOp(spv::OpFOrdGreaterThanEqual, type_bool_,
+                                                      point_vertex_diameter, const_float_0_),
+                                type_bool2_));
       // The vertex shader's header writes -1.0 to point_size by default, so any
       // non-negative value means that it was overwritten by the translated
       // vertex shader, and needs to be used instead of the constant size. The
       // per-vertex diameter has already been clamped earlier in translation
       // (combined with making it non-negative).
       point_guest_diameter = builder_->createTriOp(
-          spv::OpSelect, type_float2_,
-          builder_->smearScalar(spv::NoPrecision,
-                                builder_->createBinOp(spv::OpFOrdGreaterThanEqual, type_bool_,
-                                                      point_vertex_diameter, const_float_0_),
-                                type_bool2_),
+          spv::OpSelect, type_float2_, p3_seq_32,
           builder_->smearScalar(spv::NoPrecision, point_vertex_diameter, type_float2_),
           point_guest_diameter);
     }
@@ -2705,10 +2742,10 @@ void SpirvShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
     uint_vector_temp_.clear();
     uint_vector_temp_.push_back(0);
     uint_vector_temp_.push_back(1);
+    auto&& p3_seq_33 = (builder_->createRvalueSwizzle(spv::NoPrecision, type_float2_, position_xyz,
+                                      uint_vector_temp_));
     spv::Id point_position_xy = builder_->createNoContractionBinOp(
-        spv::OpFAdd, type_float2_,
-        builder_->createRvalueSwizzle(spv::NoPrecision, type_float2_, position_xyz,
-                                      uint_vector_temp_),
+        spv::OpFAdd, type_float2_, p3_seq_33,
         builder_->createTriOp(
             spv::OpSelect, type_float2_, point_vertex_positive, point_radius,
             builder_->createNoContractionUnaryOp(spv::OpFNegate, type_float2_, point_radius)));
@@ -3112,9 +3149,9 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
             builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
                                         id_vector_temp_),
             spv::NoPrecision);
+        auto&& p3_seq_34 = (builder_->createUnaryOp(spv::OpConvertFToU, type_uint_, position));
         spv::Id position_mod = builder_->createBinOp(
-            spv::OpUMod, type_uint_,
-            builder_->createUnaryOp(spv::OpConvertFToU, type_uint_, position),
+            spv::OpUMod, type_uint_, p3_seq_34,
             builder_->makeUintConstant(i ? draw_resolution_scale_y_ : draw_resolution_scale_x_));
         spv::Id position_is_center =
             builder_->createBinOp(spv::OpIEqual, type_bool_, position_mod,
@@ -3137,15 +3174,15 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
       spv::Id sample_id = builder_->createUnaryOp(
           spv::OpBitcast, type_uint_, builder_->createLoad(input_sample_id_, spv::NoPrecision));
       spv::Id msaa_samples = LoadMsaaSamplesFromFlags();
+      auto&& p3_seq_35 = (builder_->createBinOp(spv::OpUGreaterThanEqual, type_bool_, msaa_samples,
+                                builder_->makeUintConstant(uint32_t(xenos::MsaaSamples::k4X))));
+      auto&& p3_seq_36 = (builder_->makeUintConstant(3));
+      auto&& p3_seq_37 = (builder_->createBinOp(spv::OpUGreaterThanEqual, type_bool_, msaa_samples,
+                                    builder_->makeUintConstant(uint32_t(xenos::MsaaSamples::k2X))));
       spv::Id preferred_sample = builder_->createTriOp(
-          spv::OpSelect, type_uint_,
-          builder_->createBinOp(spv::OpUGreaterThanEqual, type_bool_, msaa_samples,
-                                builder_->makeUintConstant(uint32_t(xenos::MsaaSamples::k4X))),
-          builder_->makeUintConstant(3),
+          spv::OpSelect, type_uint_, p3_seq_35, p3_seq_36,
           builder_->createTriOp(
-              spv::OpSelect, type_uint_,
-              builder_->createBinOp(spv::OpUGreaterThanEqual, type_bool_, msaa_samples,
-                                    builder_->makeUintConstant(uint32_t(xenos::MsaaSamples::k2X))),
+              spv::OpSelect, type_uint_, p3_seq_37,
               builder_->makeUintConstant(native_2x_msaa_with_attachments_ ? 1u : 3u),
               const_uint_0_));
       // gl_SampleMaskIn on Vulkan may not include coverage bits for other
@@ -3173,10 +3210,10 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
     }
     id_vector_temp_.clear();
     id_vector_temp_.push_back(builder_->makeIntConstant(int(i)));
-    builder_->createStore(
-        (i < xenos::kMaxInterpolators && (interpolator_mask & (UINT32_C(1) << i)))
+    auto&& p3_seq_38 = ((i < xenos::kMaxInterpolators && (interpolator_mask & (UINT32_C(1) << i)))
             ? builder_->createLoad(input_output_interpolators_[i], spv::NoPrecision)
-            : const_float4_0_,
+            : const_float4_0_);
+    builder_->createStore( p3_seq_38,
         builder_->createAccessChain(spv::StorageClassFunction, var_main_registers_,
                                     id_vector_temp_));
   }
@@ -3219,16 +3256,16 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
                                                    GLSLstd450FAbs, param_gen_x);
     if (!modification.pixel.param_gen_point) {
       assert_true(input_front_facing_ != spv::NoResult);
-      param_gen_x = builder_->createTriOp(
-          spv::OpSelect, type_float_,
-          builder_->createBinOp(
-              spv::OpLogicalOr, type_bool_,
-              builder_->createBinOp(
+      auto&& p3_seq_40 = (builder_->createBinOp(
                   spv::OpIEqual, type_bool_,
                   builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, main_system_constant_flags_,
                                         builder_->makeUintConstant(kSysFlag_PrimitivePolygonal)),
-                  const_uint_0_),
-              builder_->createLoad(input_front_facing_, spv::NoPrecision)),
+                  const_uint_0_));
+      auto&& p3_seq_39 = (builder_->createBinOp(
+              spv::OpLogicalOr, type_bool_, p3_seq_40,
+              builder_->createLoad(input_front_facing_, spv::NoPrecision)));
+      param_gen_x = builder_->createTriOp(
+          spv::OpSelect, type_float_, p3_seq_39,
           param_gen_x,
           builder_->createUnaryOp(
               spv::OpBitcast, type_float_,
@@ -3379,8 +3416,9 @@ void SpirvShaderTranslator::UpdateExecConditionals(ParsedExecInstruction::Type t
     return;
   }
   cf_exec_condition_ = condition;
+  auto&& p3_seq_41 = (builder_->getUniqueId());
   cf_exec_conditional_merge_ =
-      new spv::Block(builder_->getUniqueId(), builder_->getBuildPoint()->getParent());
+      new spv::Block( p3_seq_41, builder_->getBuildPoint()->getParent());
   builder_->createSelectionMerge(cf_exec_conditional_merge_, spv::SelectionControlDontFlattenMask);
   spv::Block& inner_block = builder_->makeNewBlock();
   builder_->createConditionalBranch(condition_id,
@@ -3417,8 +3455,9 @@ void SpirvShaderTranslator::UpdateInstructionPredication(bool predicated, bool c
   EnsureBuildPointAvailable();
   spv::Id predicate_id = builder_->createLoad(var_main_predicate_, spv::NoPrecision);
   spv::Block& predicated_block = builder_->makeNewBlock();
+  auto&& p3_seq_42 = (builder_->getUniqueId());
   cf_instruction_predicate_merge_ =
-      new spv::Block(builder_->getUniqueId(), builder_->getBuildPoint()->getParent());
+      new spv::Block( p3_seq_42, builder_->getBuildPoint()->getParent());
   builder_->createSelectionMerge(cf_instruction_predicate_merge_, spv::SelectionControlMaskNone);
   builder_->createConditionalBranch(
       predicate_id, condition ? &predicated_block : cf_instruction_predicate_merge_,
@@ -3654,10 +3693,10 @@ void SpirvShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
       target_pointer = output_or_var_fragment_data_[result.storage_index];
       if (edram_fragment_shader_interlock_) {
         assert_true(var_main_fsi_color_written_ != spv::NoResult);
+        auto&& p3_seq_43 = (builder_->createLoad(var_main_fsi_color_written_, spv::NoPrecision));
         builder_->createStore(
             builder_->createBinOp(
-                spv::OpBitwiseOr, type_uint_,
-                builder_->createLoad(var_main_fsi_color_written_, spv::NoPrecision),
+                spv::OpBitwiseOr, type_uint_, p3_seq_43,
                 builder_->makeUintConstant(uint32_t(1) << result.storage_index)),
             var_main_fsi_color_written_);
       }
@@ -3690,10 +3729,10 @@ void SpirvShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
       if (target_pointer != spv::NoResult) {
         // Mark that the eM# has been written to and needs to be exported.
         assert_true(var_main_memexport_data_written_ != spv::NoResult);
+        auto&& p3_seq_44 = (builder_->createLoad(var_main_memexport_data_written_, spv::NoPrecision));
         builder_->createStore(
             builder_->createBinOp(
-                spv::OpBitwiseOr, type_uint_,
-                builder_->createLoad(var_main_memexport_data_written_, spv::NoPrecision),
+                spv::OpBitwiseOr, type_uint_, p3_seq_44,
                 builder_->makeUintConstant(uint32_t(1) << result.storage_index)),
             var_main_memexport_data_written_);
       }
@@ -3980,12 +4019,12 @@ spv::Id SpirvShaderTranslator::EndianSwap32Uint(spv::Id value, spv::Id endian) {
   SpirvBuilder::IfBuilder if_8in16(is_8in16_or_8in32, spv::SelectionControlMaskNone, *builder_);
   spv::Id swapped_8in16;
   {
-    swapped_8in16 = builder_->createBinOp(
-        spv::OpBitwiseOr, type,
-        builder_->createBinOp(
+    auto&& p3_seq_45 = (builder_->createBinOp(
             spv::OpBitwiseAnd, type,
             builder_->createBinOp(spv::OpShiftRightLogical, type, value, const_uint_8_typed),
-            const_uint_00ff00ff_typed),
+            const_uint_00ff00ff_typed));
+    swapped_8in16 = builder_->createBinOp(
+        spv::OpBitwiseOr, type, p3_seq_45,
         builder_->createBinOp(
             spv::OpShiftLeftLogical, type,
             builder_->createBinOp(spv::OpBitwiseAnd, type, value, const_uint_00ff00ff_typed),
@@ -4003,10 +4042,10 @@ spv::Id SpirvShaderTranslator::EndianSwap32Uint(spv::Id value, spv::Id endian) {
   SpirvBuilder::IfBuilder if_16in32(is_8in32_or_16in32, spv::SelectionControlMaskNone, *builder_);
   spv::Id swapped_16in32;
   {
+    auto&& p3_seq_46 = (builder_->createBinOp(spv::OpShiftRightLogical, type, value, const_uint_16_typed));
+    auto&& p3_seq_47 = (builder_->makeIntConstant(16));
     swapped_16in32 = builder_->createQuadOp(
-        spv::OpBitFieldInsert, type,
-        builder_->createBinOp(spv::OpShiftRightLogical, type, value, const_uint_16_typed), value,
-        builder_->makeIntConstant(16), builder_->makeIntConstant(16));
+        spv::OpBitFieldInsert, type, p3_seq_46, value, p3_seq_47, builder_->makeIntConstant(16));
   }
   if_16in32.makeEndIf();
   value = if_16in32.createMergePhi(swapped_16in32, value);
@@ -4043,9 +4082,9 @@ spv::Id SpirvShaderTranslator::EndianSwap128Uint4(spv::Id value, spv::Id endian)
       builder_->createRvalueSwizzle(spv::NoPrecision, type_uint4_, value, uint_vector_temp_),
       value);
 
+  auto&& p3_seq_48 = (builder_->createBinOp(spv::OpLogicalOr, type_bool_, is_8in64, is_8in128));
   endian = builder_->createTriOp(
-      spv::OpSelect, type_uint_,
-      builder_->createBinOp(spv::OpLogicalOr, type_bool_, is_8in64, is_8in128),
+      spv::OpSelect, type_uint_, p3_seq_48,
       builder_->makeUintConstant(static_cast<unsigned int>(xenos::Endian128::k8in32)), endian);
 
   return EndianSwap32Uint(value, endian);
@@ -4075,9 +4114,9 @@ spv::Id SpirvShaderTranslator::LoadUint32FromSharedMemory(spv::Id address_dwords
   // indexing.
 
   uint32_t binding_address_bits = (29 - 2) - binding_count_log2;
+  auto&& p3_seq_49 = (builder_->createUnaryOp(spv::OpBitcast, type_uint_, address_dwords_int));
   spv::Id binding_index =
-      builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
-                            builder_->createUnaryOp(spv::OpBitcast, type_uint_, address_dwords_int),
+      builder_->createBinOp(spv::OpShiftRightLogical, type_uint_, p3_seq_49,
                             builder_->makeUintConstant(binding_address_bits));
   spv::Id binding_address = builder_->createBinOp(
       spv::OpBitwiseAnd, type_int_, address_dwords_int,
@@ -4161,9 +4200,9 @@ void SpirvShaderTranslator::StoreUint32ToSharedMemory(spv::Id value, spv::Id add
   // indexing.
 
   uint32_t binding_address_bits = (29 - 2) - binding_count_log2;
+  auto&& p3_seq_50 = (builder_->createUnaryOp(spv::OpBitcast, type_uint_, address_dwords_int));
   spv::Id binding_index =
-      builder_->createBinOp(spv::OpShiftRightLogical, type_uint_,
-                            builder_->createUnaryOp(spv::OpBitcast, type_uint_, address_dwords_int),
+      builder_->createBinOp(spv::OpShiftRightLogical, type_uint_, p3_seq_50,
                             builder_->makeUintConstant(binding_address_bits));
   spv::Id binding_address = builder_->createBinOp(
       spv::OpBitwiseAnd, type_int_, address_dwords_int,
@@ -4210,21 +4249,21 @@ spv::Id SpirvShaderTranslator::PWLGammaToLinear(spv::Id gamma, bool gamma_pre_sa
   spv::Id is_piece_at_least_3 = builder_->createBinOp(
       spv::OpFOrdGreaterThanEqual, bool_type, gamma,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(192.0f / 255.0f), value_type));
+  auto&& p3_seq_51 = (SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(8.0f / 1024.0f), value_type));
   spv::Id scale_3_or_2 = builder_->createTriOp(
-      spv::OpSelect, value_type, is_piece_at_least_3,
-      SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(8.0f / 1024.0f), value_type),
+      spv::OpSelect, value_type, is_piece_at_least_3, p3_seq_51,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(4.0f / 1024.0f), value_type));
+  auto&& p3_seq_52 = (SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(-1024.0f), value_type));
   spv::Id offset_3_or_2 = builder_->createTriOp(
-      spv::OpSelect, value_type, is_piece_at_least_3,
-      SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(-1024.0f), value_type),
+      spv::OpSelect, value_type, is_piece_at_least_3, p3_seq_52,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(-256.0f), value_type));
 
   spv::Id is_piece_at_least_1 = builder_->createBinOp(
       spv::OpFOrdGreaterThanEqual, bool_type, gamma,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(64.0f / 255.0f), value_type));
+  auto&& p3_seq_53 = (SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(2.0f / 1024.0f), value_type));
   spv::Id scale_1_or_0 = builder_->createTriOp(
-      spv::OpSelect, value_type, is_piece_at_least_1,
-      SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(2.0f / 1024.0f), value_type),
+      spv::OpSelect, value_type, is_piece_at_least_1, p3_seq_53,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1.0f / 1024.0f), value_type));
   spv::Id offset_1_or_0 = builder_->createTriOp(
       spv::OpSelect, value_type, is_piece_at_least_1,
@@ -4283,21 +4322,21 @@ spv::Id SpirvShaderTranslator::LinearToPWLGamma(spv::Id linear, bool linear_pre_
   spv::Id is_piece_at_least_3 = builder_->createBinOp(
       spv::OpFOrdGreaterThanEqual, bool_type, linear,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(512.0f / 1023.0f), value_type));
+  auto&& p3_seq_54 = (SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1023.0f / 8.0f), value_type));
   spv::Id scale_3_or_2 = builder_->createTriOp(
-      spv::OpSelect, value_type, is_piece_at_least_3,
-      SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1023.0f / 8.0f), value_type),
+      spv::OpSelect, value_type, is_piece_at_least_3, p3_seq_54,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1023.0f / 4.0f), value_type));
+  auto&& p3_seq_55 = (SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(128.0f / 255.0f), value_type));
   spv::Id offset_3_or_2 = builder_->createTriOp(
-      spv::OpSelect, value_type, is_piece_at_least_3,
-      SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(128.0f / 255.0f), value_type),
+      spv::OpSelect, value_type, is_piece_at_least_3, p3_seq_55,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(64.0f / 255.0f), value_type));
 
   spv::Id is_piece_at_least_1 = builder_->createBinOp(
       spv::OpFOrdGreaterThanEqual, bool_type, linear,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(64.0f / 1023.0f), value_type));
+  auto&& p3_seq_56 = (SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1023.0f / 2.0f), value_type));
   spv::Id scale_1_or_0 = builder_->createTriOp(
-      spv::OpSelect, value_type, is_piece_at_least_1,
-      SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1023.0f / 2.0f), value_type),
+      spv::OpSelect, value_type, is_piece_at_least_1, p3_seq_56,
       SpirvSmearScalarResultOrConstant(builder_->makeFloatConstant(1023.0f), value_type));
   spv::Id offset_1_or_0 = builder_->createTriOp(
       spv::OpSelect, value_type, is_piece_at_least_1,
@@ -4312,14 +4351,14 @@ spv::Id SpirvShaderTranslator::LinearToPWLGamma(spv::Id linear, bool linear_pre_
   spv::Id offset = builder_->createTriOp(spv::OpSelect, value_type, is_piece_at_least_2,
                                          offset_3_or_2, offset_1_or_0);
 
+  auto&& p3_seq_57 = (builder_->createUnaryBuiltinCall(
+              value_type, ext_inst_glsl_std_450_, GLSLstd450Trunc,
+              builder_->createNoContractionBinOp(spv::OpFMul, value_type, linear, scale)));
   // gamma = trunc(linear * scale) * (1.0f / 255.0f) + offset
   return builder_->createNoContractionBinOp(
       spv::OpFAdd, value_type,
       builder_->createNoContractionBinOp(
-          is_vector ? spv::OpVectorTimesScalar : spv::OpFMul, value_type,
-          builder_->createUnaryBuiltinCall(
-              value_type, ext_inst_glsl_std_450_, GLSLstd450Trunc,
-              builder_->createNoContractionBinOp(spv::OpFMul, value_type, linear, scale)),
+          is_vector ? spv::OpVectorTimesScalar : spv::OpFMul, value_type, p3_seq_57,
           builder_->makeFloatConstant(1.0f / 255.0f)),
       offset);
 }

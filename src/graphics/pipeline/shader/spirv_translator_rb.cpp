@@ -445,9 +445,9 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
       // If alpha to coverage is disabled, output full coverage.
       id_vector_temp_.clear();
       id_vector_temp_.push_back(const_int_0_);
-      builder_->createStore(
-          builder_->createUnaryOp(spv::OpBitcast, type_int_,
-                                  builder_->makeUintConstant(UINT32_MAX)),
+      auto&& p3_seq_107 = (builder_->createUnaryOp(spv::OpBitcast, type_int_,
+                                  builder_->makeUintConstant(UINT32_MAX)));
+      builder_->createStore( p3_seq_107,
           builder_->createAccessChain(spv::StorageClassOutput, output_fragment_sample_mask_,
                                       id_vector_temp_));
     }
@@ -456,10 +456,10 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
       // Skip the alpha test and alpha to coverage if the render target 0 is not
       // written to dynamically.
       fsi_sample_mask_in_rt_0_alpha_tests = main_fsi_sample_mask_;
+      auto&& p3_seq_108 = (builder_->createLoad(var_main_fsi_color_written_, spv::NoPrecision));
       spv::Id rt_0_written = builder_->createBinOp(
           spv::OpINotEqual, type_bool_,
-          builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
-                                builder_->createLoad(var_main_fsi_color_written_, spv::NoPrecision),
+          builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, p3_seq_108,
                                 builder_->makeUintConstant(0b1)),
           const_uint_0_);
       block_fsi_rt_0_alpha_tests_rt_written_head = builder_->getBuildPoint();
@@ -487,12 +487,12 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
       builder_->setBuildPoint(&block_fsi_rt_0_alpha_tests_rt_written);
     }
 
+    auto&& p3_seq_109 = (builder_->makeUintConstant(kSysFlag_AlphaPassIfLess_Shift));
     // Alpha test.
     // TODO(Triang3l): Check how alpha test works with NaN on Direct3D 9.
     // Extract the comparison function (less, equal, greater bits).
     spv::Id alpha_test_function = builder_->createTriOp(
-        spv::OpBitFieldUExtract, type_uint_, main_system_constant_flags_,
-        builder_->makeUintConstant(kSysFlag_AlphaPassIfLess_Shift), builder_->makeUintConstant(3));
+        spv::OpBitFieldUExtract, type_uint_, main_system_constant_flags_, p3_seq_109, builder_->makeUintConstant(3));
     // Check if the comparison function is not "always" - that should pass even
     // for NaN likely, unlike "less, equal or greater".
     SpirvBuilder::IfBuilder if_alpha_test_function_is_non_always(
@@ -535,10 +535,10 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
         static const spv::Op kAlphaTestOps[] = {spv::OpFOrdLessThan, spv::OpFOrdEqual,
                                                 spv::OpFOrdGreaterThan};
         for (uint32_t i = 0; i < 3; ++i) {
+          auto&& p3_seq_110 = (builder_->createBinOp(kAlphaTestOps[i], type_bool_, alpha_test_alpha,
+                                    alpha_test_reference));
           spv::Id alpha_test_comparison_result = builder_->createBinOp(
-              spv::OpLogicalAnd, type_bool_,
-              builder_->createBinOp(kAlphaTestOps[i], type_bool_, alpha_test_alpha,
-                                    alpha_test_reference),
+              spv::OpLogicalAnd, type_bool_, p3_seq_110,
               builder_->createBinOp(
                   spv::OpINotEqual, type_bool_,
                   builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, alpha_test_function,
@@ -627,14 +627,14 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
                 builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
                                             id_vector_temp_),
                 spv::NoPrecision));
+        auto&& p3_seq_111 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
+                                          alpha_to_coverage_position_x, const_uint_1));
         spv::Id alpha_to_coverage_offset = builder_->createTriOp(
             spv::OpBitFieldUExtract, type_uint_, alpha_to_mask,
             builder_->createBinOp(
                 spv::OpShiftLeftLogical, type_uint_,
                 builder_->createBinOp(
-                    spv::OpBitwiseOr, type_uint_,
-                    builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
-                                          alpha_to_coverage_position_x, const_uint_1),
+                    spv::OpBitwiseOr, type_uint_, p3_seq_111,
                     builder_->createBinOp(
                         spv::OpShiftLeftLogical, type_uint_,
                         builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
@@ -650,8 +650,9 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
         auto alpha_to_coverage_apply_sample = [&](spv::Id sample_mask, uint32_t guest_sample_index,
                                                   uint32_t host_sample_index, float threshold_base,
                                                   float threshold_offset_scale) -> spv::Id {
+          auto&& p3_seq_112 = (builder_->makeFloatConstant(threshold_base));
           spv::Id sample_threshold = builder_->createBinOp(
-              spv::OpFSub, type_float_, builder_->makeFloatConstant(threshold_base),
+              spv::OpFSub, type_float_, p3_seq_112,
               builder_->createBinOp(spv::OpFMul, type_float_, alpha_to_coverage_offset_float,
                                     builder_->makeFloatConstant(threshold_offset_scale)));
           spv::Id sample_covered = builder_->createBinOp(spv::OpFOrdGreaterThanEqual, type_bool_,
@@ -766,8 +767,8 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
           alpha_to_coverage_kill_if.makeEndIf(false);
           id_vector_temp_.clear();
           id_vector_temp_.push_back(const_int_0_);
-          builder_->createStore(
-              builder_->createUnaryOp(spv::OpBitcast, type_int_, alpha_to_coverage_mask),
+          auto&& p3_seq_113 = (builder_->createUnaryOp(spv::OpBitcast, type_int_, alpha_to_coverage_mask));
+          builder_->createStore( p3_seq_113,
               builder_->createAccessChain(spv::StorageClassOutput, output_fragment_sample_mask_,
                                           id_vector_temp_));
         }
@@ -976,9 +977,9 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
 
         // Check if writing to the render target is not disabled completely.
         spv::Id const_uint32_max = builder_->makeUintConstant(UINT32_MAX);
+        auto&& p3_seq_114 = (builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_keep_mask[0], const_uint32_max));
         spv::Id rt_write_mask_not_empty = builder_->createBinOp(
-            spv::OpLogicalOr, type_bool_,
-            builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_keep_mask[0], const_uint32_max),
+            spv::OpLogicalOr, type_bool_, p3_seq_114,
             builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_keep_mask[1], const_uint32_max));
         SpirvBuilder::IfBuilder if_rt_write_mask_not_empty(
             rt_write_mask_not_empty, spv::SelectionControlDontFlattenMask, *builder_);
@@ -1006,17 +1007,17 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
         id_vector_temp_.push_back(
             builder_->makeIntConstant(kSystemConstantEdramRTBaseDwordsScaled));
         id_vector_temp_.push_back(const_int_rt_index);
+        auto&& p3_seq_115 = (builder_->createLoad(
+                        builder_->createAccessChain(spv::StorageClassUniform,
+                                                    uniform_system_constants_, id_vector_temp_),
+                        spv::NoPrecision));
         // EDRAM addresses are wrapped on the Xenos (modulo the EDRAM size).
         spv::Id rt_sample_0_address = builder_->createUnaryOp(
             spv::OpBitcast, type_int_,
             builder_->createBinOp(
                 spv::OpUMod, type_uint_,
                 builder_->createBinOp(
-                    spv::OpIAdd, type_uint_,
-                    builder_->createLoad(
-                        builder_->createAccessChain(spv::StorageClassUniform,
-                                                    uniform_system_constants_, id_vector_temp_),
-                        spv::NoPrecision),
+                    spv::OpIAdd, type_uint_, p3_seq_115,
                     builder_->createTriOp(spv::OpSelect, type_uint_, rt_is_64bpp,
                                           main_fsi_offset_64bpp_, main_fsi_offset_32bpp_)),
                 fsi_const_edram_size_dwords));
@@ -1195,21 +1196,21 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
             }
             std::array<spv::Id, 2> result_packed =
                 FSI_ClampAndPackColor(result_float4, rt_format_with_flags);
+            auto&& p3_seq_116 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
+                                                            dest_packed[0], rt_keep_mask[0]));
             builder_->createStore(
-                builder_->createBinOp(spv::OpBitwiseOr, type_uint_,
-                                      builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
-                                                            dest_packed[0], rt_keep_mask[0]),
+                builder_->createBinOp(spv::OpBitwiseOr, type_uint_, p3_seq_116,
                                       builder_->createBinOp(spv::OpBitwiseAnd, type_uint_,
                                                             result_packed[0], rt_replace_mask[0])),
                 rt_access_chain_0);
             SpirvBuilder::IfBuilder if_64bpp(rt_is_64bpp, spv::SelectionControlDontFlattenMask,
                                              *builder_);
             {
+              auto&& p3_seq_117 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, dest_packed[1],
+                                            rt_keep_mask[1]));
               builder_->createStore(
                   builder_->createBinOp(
-                      spv::OpBitwiseOr, type_uint_,
-                      builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, dest_packed[1],
-                                            rt_keep_mask[1]),
+                      spv::OpBitwiseOr, type_uint_, p3_seq_117,
                       builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, result_packed[1],
                                             rt_replace_mask[1])),
                   rt_access_chain_1);
@@ -1226,10 +1227,10 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
           // Pack the new color for all samples.
           std::array<spv::Id, 2> color_packed = FSI_ClampAndPackColor(color, rt_format_with_flags);
 
+          auto&& p3_seq_118 = (builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_keep_mask[0], const_uint_0_));
           // Check if need to load the original contents.
           spv::Id rt_keep_mask_not_empty = builder_->createBinOp(
-              spv::OpLogicalOr, type_bool_,
-              builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_keep_mask[0], const_uint_0_),
+              spv::OpLogicalOr, type_bool_, p3_seq_118,
               builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_keep_mask[1], const_uint_0_));
 
           SpirvBuilder::IfBuilder if_rt_keep_mask_not_empty(
@@ -1426,8 +1427,8 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
 }
 
 spv::Id SpirvShaderTranslator::LoadMsaaSamplesFromFlags() {
-  return builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, main_system_constant_flags_,
-                               builder_->makeUintConstant(kSysFlag_MsaaSamples_Shift),
+  auto&& p3_seq_119 = (builder_->makeUintConstant(kSysFlag_MsaaSamples_Shift));
+  return builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, main_system_constant_flags_, p3_seq_119,
                                builder_->makeUintConstant(2));
 }
 
@@ -1482,30 +1483,30 @@ void SpirvShaderTranslator::FSI_LoadSampleMask(spv::Id msaa_samples) {
   builder_->setBuildPoint(&block_msaa_2x);
   spv::Id sample_mask_2x;
   if (native_2x_msaa_no_attachments_) {
+    auto&& p3_seq_120 = (builder_->createUnaryOp(spv::OpBitReverse, type_uint_, input_sample_mask_value));
     // 1 and 0 to 0 and 1.
     sample_mask_2x = builder_->createBinOp(
-        spv::OpShiftRightLogical, type_uint_,
-        builder_->createUnaryOp(spv::OpBitReverse, type_uint_, input_sample_mask_value),
+        spv::OpShiftRightLogical, type_uint_, p3_seq_120,
         builder_->makeUintConstant(32 - 2));
   } else {
+    auto&& p3_seq_121 = (builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, input_sample_mask_value,
+                              const_uint_2, const_uint_1));
     // 0 and 3 to 0 and 1.
     sample_mask_2x = builder_->createQuadOp(
-        spv::OpBitFieldInsert, type_uint_, input_sample_mask_value,
-        builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, input_sample_mask_value,
-                              const_uint_2, const_uint_1),
+        spv::OpBitFieldInsert, type_uint_, input_sample_mask_value, p3_seq_121,
         const_uint_1, builder_->makeUintConstant(32 - 1));
   }
   builder_->createBranch(&block_msaa_merge);
 
   // 4x MSAA.
   builder_->setBuildPoint(&block_msaa_4x);
+  auto&& p3_seq_122 = (builder_->createUnaryOp(spv::OpBitReverse, type_uint_, input_sample_mask_value));
   // Flip samples in bits 0:1 by reversing the whole coverage mask and inserting
   // the reversing bits.
   spv::Id sample_mask_4x = builder_->createQuadOp(
       spv::OpBitFieldInsert, type_uint_, input_sample_mask_value,
       builder_->createBinOp(
-          spv::OpShiftRightLogical, type_uint_,
-          builder_->createUnaryOp(spv::OpBitReverse, type_uint_, input_sample_mask_value),
+          spv::OpShiftRightLogical, type_uint_, p3_seq_122,
           builder_->makeUintConstant(32 - 1 - 2)),
       const_uint_1, const_uint_2);
   builder_->createBranch(&block_msaa_merge);
@@ -1538,14 +1539,14 @@ void SpirvShaderTranslator::FSI_LoadEdramOffsets(spv::Id msaa_samples) {
     axes_have_two_msaa_samples[i] = axis_has_two_msaa_samples;
     id_vector_temp_.clear();
     id_vector_temp_.push_back(builder_->makeIntConstant(int32_t(i)));
-    sample_coordinates[i] = builder_->createBinOp(
-        spv::OpShiftLeftLogical, type_uint_,
-        builder_->createUnaryOp(
+    auto&& p3_seq_123 = (builder_->createUnaryOp(
             spv::OpConvertFToU, type_uint_,
             builder_->createLoad(
                 builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
                                             id_vector_temp_),
-                spv::NoPrecision)),
+                spv::NoPrecision)));
+    sample_coordinates[i] = builder_->createBinOp(
+        spv::OpShiftLeftLogical, type_uint_, p3_seq_123,
         builder_->createTriOp(spv::OpSelect, type_uint_, axis_has_two_msaa_samples, const_uint_1,
                               const_uint_0_));
   }
@@ -1615,18 +1616,18 @@ void SpirvShaderTranslator::FSI_LoadEdramOffsets(spv::Id msaa_samples) {
   // addressing.
   id_vector_temp_.clear();
   id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantEdramDepthBaseDwordsScaled));
-  main_fsi_address_depth_ = builder_->createBinOp(
-      spv::OpUMod, type_uint_,
-      builder_->createBinOp(
-          spv::OpIAdd, type_uint_,
-          builder_->createLoad(
+  auto&& p3_seq_125 = (builder_->createLoad(
               builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
                                           id_vector_temp_),
-              spv::NoPrecision),
+              spv::NoPrecision));
+  auto&& p3_seq_124 = (builder_->createBinOp(
+          spv::OpIAdd, type_uint_, p3_seq_125,
           builder_->createBinOp(
               spv::OpIAdd, type_uint_, offset_in_first_tile_half_at_32bpp,
               builder_->createTriOp(spv::OpSelect, type_uint_, is_second_tile_half, const_uint_0_,
-                                    const_tile_half_width))),
+                                    const_tile_half_width))));
+  main_fsi_address_depth_ = builder_->createBinOp(
+      spv::OpUMod, type_uint_, p3_seq_124,
       builder_->makeUintConstant(tile_size * xenos::kEdramTileCount));
 
   if (current_shader().writes_color_targets()) {
@@ -1637,17 +1638,17 @@ void SpirvShaderTranslator::FSI_LoadEdramOffsets(spv::Id msaa_samples) {
                               builder_->createTriOp(spv::OpSelect, type_uint_, is_second_tile_half,
                                                     const_tile_half_width, const_uint_0_));
 
-    // Get the offset of the sample 0 within a 64bpp surface.
-    main_fsi_offset_64bpp_ = builder_->createBinOp(
-        spv::OpIAdd, type_uint_,
-        builder_->createBinOp(
-            spv::OpIAdd, type_uint_,
-            builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, tile_row_offset_at_32bpp,
-                                  const_uint_1),
+    auto&& p3_seq_127 = (builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, tile_row_offset_at_32bpp,
+                                  const_uint_1));
+    auto&& p3_seq_126 = (builder_->createBinOp(
+            spv::OpIAdd, type_uint_, p3_seq_127,
             builder_->createBinOp(
                 spv::OpIAdd, type_uint_,
                 builder_->createBinOp(spv::OpIMul, type_uint_, const_tile_size, tile_half_index[0]),
-                row_offset_in_tile_at_32bpp)),
+                row_offset_in_tile_at_32bpp)));
+    // Get the offset of the sample 0 within a 64bpp surface.
+    main_fsi_offset_64bpp_ = builder_->createBinOp(
+        spv::OpIAdd, type_uint_, p3_seq_126,
         builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, tile_half_sample_coordinates[0],
                               const_uint_1));
   }
@@ -1952,10 +1953,10 @@ void SpirvShaderTranslator::FSI_DepthStencilTest(spv::Id msaa_samples,
           // native 2x, bottom-right - 3 in Vulkan - for 2x as 4x).
           // For guest 4x: bottom-left sample (2 in Vulkan).
           for (uint32_t j = 0; j < 2; ++j) {
+            auto&& p3_seq_128 = (builder_->makeFloatConstant(draw_util::kD3D10StandardSamplePositions4x[2][j] *
+                                            (1.0f / 16.0f)));
             sample_location[j] = builder_->createTriOp(
-                spv::OpSelect, type_float_, msaa_is_4x,
-                builder_->makeFloatConstant(draw_util::kD3D10StandardSamplePositions4x[2][j] *
-                                            (1.0f / 16.0f)),
+                spv::OpSelect, type_float_, msaa_is_4x, p3_seq_128,
                 builder_->makeFloatConstant(
                     (native_2x_msaa_no_attachments_
                          ? draw_util::kD3D10StandardSamplePositions2x[0][j]
@@ -2051,13 +2052,13 @@ void SpirvShaderTranslator::FSI_DepthStencilTest(spv::Id msaa_samples,
               spv::OpLogicalAnd, type_bool_, stencil_pass_if_greater,
               builder_->createBinOp(spv::OpUGreaterThan, type_bool_, stencil_reference_read_masked,
                                     old_stencil_read_masked)));
+      auto&& p3_seq_131 = (builder_->makeUintConstant(6));
+      auto&& p3_seq_130 = (builder_->createTriOp(spv::OpSelect, type_uint_, depth_passed, p3_seq_131, builder_->makeUintConstant(9)));
+      auto&& p3_seq_129 = (builder_->createTriOp(
+              spv::OpSelect, type_uint_, stencil_passed_if_enabled, p3_seq_130,
+              builder_->makeUintConstant(3)));
       spv::Id stencil_op = builder_->createTriOp(
-          spv::OpBitFieldUExtract, type_uint_, stencil_func_ops,
-          builder_->createTriOp(
-              spv::OpSelect, type_uint_, stencil_passed_if_enabled,
-              builder_->createTriOp(spv::OpSelect, type_uint_, depth_passed,
-                                    builder_->makeUintConstant(6), builder_->makeUintConstant(9)),
-              builder_->makeUintConstant(3)),
+          spv::OpBitFieldUExtract, type_uint_, stencil_func_ops, p3_seq_129,
           builder_->makeUintConstant(3));
       spv::Block& block_stencil_op_head = *builder_->getBuildPoint();
       spv::Block& block_stencil_op_keep = builder_->makeNewBlock();
@@ -2111,11 +2112,11 @@ void SpirvShaderTranslator::FSI_DepthStencilTest(spv::Id msaa_samples,
       builder_->createBranch(&block_stencil_op_merge);
       // Increment and clamp.
       builder_->setBuildPoint(&block_stencil_op_increment_clamp);
+      auto&& p3_seq_132 = (builder_->makeUintConstant(UINT8_MAX - 1));
       spv::Id new_stencil_in_low_bits_increment_clamp = builder_->createBinOp(
           spv::OpIAdd, type_uint_,
           builder_->createBinBuiltinCall(
-              type_uint_, ext_inst_glsl_std_450_, GLSLstd450UMin,
-              builder_->makeUintConstant(UINT8_MAX - 1),
+              type_uint_, ext_inst_glsl_std_450_, GLSLstd450UMin, p3_seq_132,
               builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, old_depth_stencil,
                                     builder_->makeUintConstant(UINT8_MAX))),
           const_uint_1);
@@ -2170,13 +2171,13 @@ void SpirvShaderTranslator::FSI_DepthStencilTest(spv::Id msaa_samples,
       id_vector_temp_.push_back(block_stencil_op_decrement_wrap.getId());
       spv::Id new_stencil_in_low_bits_if_enabled =
           builder_->createOp(spv::OpPhi, type_uint_, id_vector_temp_);
+      auto&& p3_seq_133 = (builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, old_depth_stencil,
+                                stencil_write_keep_mask));
       // Merge the old depth / stencil (old depth kept from the old depth /
       // stencil so the separate old depth register is not needed anymore after
       // the depth test) and the new stencil based on the write mask.
       new_stencil_and_old_depth_if_stencil_enabled = builder_->createBinOp(
-          spv::OpBitwiseOr, type_uint_,
-          builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, old_depth_stencil,
-                                stencil_write_keep_mask),
+          spv::OpBitwiseOr, type_uint_, p3_seq_133,
           builder_->createBinOp(spv::OpBitwiseAnd, type_uint_, new_stencil_in_low_bits_if_enabled,
                                 stencil_write_mask));
     }
@@ -2214,10 +2215,10 @@ void SpirvShaderTranslator::FSI_DepthStencilTest(spv::Id msaa_samples,
     spv::Id new_depth_stencil_write_condition = spv::NoResult;
     if (is_early) {
       if (implicit_early_z_write_allowed) {
+        auto&& p3_seq_134 = (builder_->createBinOp(spv::OpLogicalAnd, type_bool_, new_depth_stencil_different,
+                                  not_early_write));
         new_sample_mask_after_sample = builder_->createTriOp(
-            spv::OpSelect, type_uint_,
-            builder_->createBinOp(spv::OpLogicalAnd, type_bool_, new_depth_stencil_different,
-                                  not_early_write),
+            spv::OpSelect, type_uint_, p3_seq_134,
             builder_->createBinOp(spv::OpBitwiseOr, type_uint_, new_sample_mask_after_sample,
                                   builder_->makeUintConstant(uint32_t(1) << (4 + i))),
             new_sample_mask_after_sample);
@@ -2354,10 +2355,10 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
   spv::Id packed_8_8_8_8;
   {
     builder_->setBuildPoint(&block_format_8_8_8_8);
+    auto&& p3_seq_135 = (builder_->createTriBuiltinCall(type_float4_, ext_inst_glsl_std_450_, GLSLstd450NClamp,
+                                       color_float4, const_float4_0_, const_float4_1_));
     spv::Id color_scaled = builder_->createNoContractionBinOp(
-        spv::OpVectorTimesScalar, type_float4_,
-        builder_->createTriBuiltinCall(type_float4_, ext_inst_glsl_std_450_, GLSLstd450NClamp,
-                                       color_float4, const_float4_0_, const_float4_1_),
+        spv::OpVectorTimesScalar, type_float4_, p3_seq_135,
         builder_->makeFloatConstant(255.0f));
     spv::Id color_offset = builder_->createNoContractionBinOp(
         spv::OpFAdd, type_float4_, color_scaled, unorm_round_offset_float4);
@@ -2365,9 +2366,9 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
     packed_8_8_8_8 = builder_->createCompositeExtract(color_uint4, type_uint_, 0);
     spv::Id component_width = builder_->makeUintConstant(8);
     for (uint32_t i = 1; i < 4; ++i) {
+      auto&& p3_seq_136 = (builder_->createCompositeExtract(color_uint4, type_uint_, i));
       packed_8_8_8_8 =
-          builder_->createQuadOp(spv::OpBitFieldInsert, type_uint_, packed_8_8_8_8,
-                                 builder_->createCompositeExtract(color_uint4, type_uint_, i),
+          builder_->createQuadOp(spv::OpBitFieldInsert, type_uint_, packed_8_8_8_8, p3_seq_136,
                                  builder_->makeUintConstant(8 * i), component_width);
     }
     builder_->createBranch(&block_format_merge);
@@ -2415,9 +2416,9 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
     packed_8_8_8_8_gamma = builder_->createCompositeExtract(color_uint4, type_uint_, 0);
     spv::Id component_width = builder_->makeUintConstant(8);
     for (uint32_t i = 1; i < 4; ++i) {
+      auto&& p3_seq_137 = (builder_->createCompositeExtract(color_uint4, type_uint_, i));
       packed_8_8_8_8_gamma =
-          builder_->createQuadOp(spv::OpBitFieldInsert, type_uint_, packed_8_8_8_8_gamma,
-                                 builder_->createCompositeExtract(color_uint4, type_uint_, i),
+          builder_->createQuadOp(spv::OpBitFieldInsert, type_uint_, packed_8_8_8_8_gamma, p3_seq_137,
                                  builder_->makeUintConstant(8 * i), component_width);
     }
     builder_->createBranch(&block_format_merge);
@@ -2447,9 +2448,9 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
     spv::Id rgb_width = builder_->makeUintConstant(10);
     spv::Id alpha_width = builder_->makeUintConstant(2);
     for (uint32_t i = 1; i < 4; ++i) {
+      auto&& p3_seq_138 = (builder_->createCompositeExtract(color_uint4, type_uint_, i));
       packed_2_10_10_10 = builder_->createQuadOp(
-          spv::OpBitFieldInsert, type_uint_, packed_2_10_10_10,
-          builder_->createCompositeExtract(color_uint4, type_uint_, i),
+          spv::OpBitFieldInsert, type_uint_, packed_2_10_10_10, p3_seq_138,
           builder_->makeUintConstant(10 * i), i == 3 ? alpha_width : rgb_width);
     }
     builder_->createBranch(&block_format_merge);
@@ -2470,13 +2471,13 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
           *builder_, builder_->createCompositeExtract(color_float4, type_float_, i),
           ext_inst_glsl_std_450_);
     }
-    // Alpha.
-    spv::Id alpha_scaled = builder_->createNoContractionBinOp(
-        spv::OpFMul, type_float_,
-        builder_->createTriBuiltinCall(
+    auto&& p3_seq_139 = (builder_->createTriBuiltinCall(
             type_float_, ext_inst_glsl_std_450_, GLSLstd450NClamp,
             builder_->createCompositeExtract(color_float4, type_float_, 3), const_float_0_,
-            const_float_1_),
+            const_float_1_));
+    // Alpha.
+    spv::Id alpha_scaled = builder_->createNoContractionBinOp(
+        spv::OpFMul, type_float_, p3_seq_139,
         builder_->makeFloatConstant(3.0f));
     spv::Id alpha_offset = builder_->createNoContractionBinOp(
         spv::OpFAdd, type_float_, alpha_scaled, unorm_round_offset_float);
@@ -2489,9 +2490,9 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
           spv::OpBitFieldInsert, type_uint_, packed_2_10_10_10_float, color_components[i],
           builder_->makeUintConstant(10 * i), rgb_width);
     }
+    auto&& p3_seq_140 = (builder_->makeUintConstant(30));
     packed_2_10_10_10_float = builder_->createQuadOp(
-        spv::OpBitFieldInsert, type_uint_, packed_2_10_10_10_float, color_components[3],
-        builder_->makeUintConstant(30), builder_->makeUintConstant(2));
+        spv::OpBitFieldInsert, type_uint_, packed_2_10_10_10_float, color_components[3], p3_seq_140, builder_->makeUintConstant(2));
     builder_->createBranch(&block_format_merge);
   }
   spv::Block& block_format_2_10_10_10_float_end = *builder_->getBuildPoint();
@@ -2510,15 +2511,15 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
     id_vector_temp_.resize(4, builder_->makeFloatConstant(32.0f));
     spv::Id const_float4_32 = builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
     id_vector_temp_.clear();
-    // NaN to 0, not to -32.
-    spv::Id color_scaled = builder_->createNoContractionBinOp(
-        spv::OpVectorTimesScalar, type_float4_,
-        builder_->createTriBuiltinCall(
+    auto&& p3_seq_141 = (builder_->createTriBuiltinCall(
             type_float4_, ext_inst_glsl_std_450_, GLSLstd450FClamp,
             builder_->createTriOp(spv::OpSelect, type_float4_,
                                   builder_->createUnaryOp(spv::OpIsNan, type_bool4_, color_float4),
                                   const_float4_0_, color_float4),
-            const_float4_minus_32, const_float4_32),
+            const_float4_minus_32, const_float4_32));
+    // NaN to 0, not to -32.
+    spv::Id color_scaled = builder_->createNoContractionBinOp(
+        spv::OpVectorTimesScalar, type_float4_, p3_seq_141,
         builder_->makeFloatConstant(32767.0f / 32.0f));
     id_vector_temp_.clear();
     id_vector_temp_.resize(4, builder_->makeFloatConstant(-0.5f));
@@ -2535,9 +2536,9 @@ std::array<spv::Id, 2> SpirvShaderTranslator::FSI_ClampAndPackColor(spv::Id colo
         builder_->createUnaryOp(spv::OpConvertFToS, type_int4_, color_offset));
     spv::Id component_offset_width = builder_->makeUintConstant(16);
     for (uint32_t i = 0; i < 2; ++i) {
+      auto&& p3_seq_142 = (builder_->createCompositeExtract(color_uint4, type_uint_, 2 * i));
       packed_16[i] = builder_->createQuadOp(
-          spv::OpBitFieldInsert, type_uint_,
-          builder_->createCompositeExtract(color_uint4, type_uint_, 2 * i),
+          spv::OpBitFieldInsert, type_uint_, p3_seq_142,
           builder_->createCompositeExtract(color_uint4, type_uint_, 2 * i + 1),
           component_offset_width, component_offset_width);
     }
@@ -2780,12 +2781,12 @@ std::array<spv::Id, 4> SpirvShaderTranslator::FSI_UnpackColor(std::array<spv::Id
                                              builder_->makeUintConstant(10 * i), rgb_width),
                        0, false, ext_inst_glsl_std_450_);
     }
-    unpacked_2_10_10_10_float[3] = builder_->createNoContractionBinOp(
-        spv::OpFMul, type_float_,
-        builder_->createUnaryOp(
+    auto&& p3_seq_144 = (builder_->makeUintConstant(30));
+    auto&& p3_seq_143 = (builder_->createUnaryOp(
             spv::OpConvertUToF, type_float_,
-            builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, color_packed[0],
-                                  builder_->makeUintConstant(30), builder_->makeUintConstant(2))),
+            builder_->createTriOp(spv::OpBitFieldUExtract, type_uint_, color_packed[0], p3_seq_144, builder_->makeUintConstant(2))));
+    unpacked_2_10_10_10_float[3] = builder_->createNoContractionBinOp(
+        spv::OpFMul, type_float_, p3_seq_143,
         builder_->makeFloatConstant(1.0f / 3.0f));
     builder_->createBranch(&block_format_merge);
   }

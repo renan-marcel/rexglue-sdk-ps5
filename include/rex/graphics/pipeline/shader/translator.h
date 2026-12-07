@@ -43,6 +43,14 @@ class ShaderTranslator {
   bool TranslateAnalyzedShader(Shader::Translation& translation);
 
  protected:
+  // P3 (precompiled shaders): mark a translation as translated from a precompiled binary.
+  static void P3SetTranslatedBinary(Shader::Translation& translation, std::vector<uint8_t> binary) {
+    translation.errors_.clear();
+    translation.translated_binary_ = std::move(binary);
+    translation.is_translated_ = true;
+    translation.is_valid_ = true;
+  }
+
   ShaderTranslator();
 
   // Resets translator state before beginning translation.

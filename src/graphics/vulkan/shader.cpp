@@ -15,6 +15,9 @@
 #include <rex/graphics/vulkan/shader.h>
 #include <rex/logging.h>
 #include <rex/ui/vulkan/provider.h>
+#if REX_PLATFORM_NX
+#include <rex/ui/vulkan/util.h>  // N3b NX hooks
+#endif
 
 namespace rex::graphics::vulkan {
 
@@ -42,9 +45,18 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
   shader_module_create_info.flags = 0;
   shader_module_create_info.codeSize = translated_binary().size();
   shader_module_create_info.pCode = reinterpret_cast<const uint32_t*>(translated_binary().data());
+#if REX_PLATFORM_NX  // N3b: Windows token stream unchanged (#else is the original)
+  shader_module_create_info.pCode =
+      rex_nx_n3b_shader_code(shader_module_create_info.pCode, &shader_module_create_info.codeSize);
+  const VkResult n3b_create_result = vulkan_device->functions().vkCreateShaderModule(
+      vulkan_device->device(), &shader_module_create_info, nullptr, &shader_module_);
+  rex_nx_n3b_shader_module(n3b_create_result == VK_SUCCESS ? uint64_t(shader_module_) : 0);
+  if (n3b_create_result != VK_SUCCESS) {
+#else
   if (vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(),
                                                       &shader_module_create_info, nullptr,
                                                       &shader_module_) != VK_SUCCESS) {
+#endif
     REXGPU_ERROR(
         "VulkanShader::VulkanTranslation: Failed to create a Vulkan shader "
         "module for shader {:016X} modification {:016X}",

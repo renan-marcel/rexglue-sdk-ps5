@@ -106,6 +106,9 @@ class VulkanInstance {
 #ifdef VK_USE_PLATFORM_METAL_EXT
     bool ext_EXT_metal_surface = false;  // #217
 #endif
+#ifdef VK_USE_PLATFORM_VI_NN
+    bool ext_NN_vi_surface = false;  // #63 (N2)
+#endif
     bool ext_1_1_KHR_get_physical_device_properties2 = false;  // #60
     bool ext_EXT_debug_utils = false;                          // #129
     bool ext_KHR_portability_enumeration = false;              // #395

@@ -45,6 +45,13 @@ bool DiscImageDevice::Initialize() {
     return false;
   }
 
+#if REX_PLATFORM_NX
+  // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
+  if (!mmap_->Prefetch(state.root_offset, state.root_size)) {
+    REXFS_ERROR("Disc image root directory read failed");
+    return false;
+  }
+#endif
   result = ReadAllEntries(&state, state.ptr + state.root_offset);
   if (result != Error::kSuccess) {
     REXFS_ERROR("Failed to read all GDFX entries: {}", static_cast<int>(result));
@@ -92,6 +99,12 @@ DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
   if (state->size < state->game_offset + (32 * kXESectorSize)) {
     return Error::kErrorReadError;
   }
+#if REX_PLATFORM_NX
+  // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
+  if (!mmap_->Prefetch(state->game_offset + (32 * kXESectorSize), kXESectorSize)) {
+    return Error::kErrorReadError;
+  }
+#endif
   uint8_t* fs_ptr = state->ptr + state->game_offset + (32 * kXESectorSize);
   state->root_sector = memory::load<uint32_t>(fs_ptr + 20);
   state->root_size = memory::load<uint32_t>(fs_ptr + 24);
@@ -112,6 +125,12 @@ bool DiscImageDevice::VerifyMagic(ParseState* state, size_t offset) {
   if (offset >= state->size) {
     return false;
   }
+#if REX_PLATFORM_NX
+  // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
+  if (!mmap_->Prefetch(offset, 20)) {
+    return false;
+  }
+#endif
 
   // Simple check to see if the given offset contains the magic value.
   return std::memcmp(state->ptr + offset, "MICROSOFT*XBOX*MEDIA", 20) == 0;
@@ -169,6 +188,11 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer, uint16
         return false;
       }
       // Read child list.
+#if REX_PLATFORM_NX
+      if (!mmap_->Prefetch(state->game_offset + (sector * kXESectorSize), length)) {
+        return false;
+      }
+#endif
       uint8_t* folder_ptr = state->ptr + state->game_offset + (sector * kXESectorSize);
       if (!ReadEntry(state, folder_ptr, 0, entry.get())) {
         return false;

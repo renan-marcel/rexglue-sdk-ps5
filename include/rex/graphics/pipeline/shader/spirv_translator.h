@@ -432,6 +432,13 @@ class SpirvShaderTranslator : public ShaderTranslator {
     return GetSharedMemoryStorageBufferCountLog2(features_.max_storage_buffer_range);
   }
 
+  // P3 (precompiled shaders): adopt an offline-translated SPIR-V binary and the binding records the offline
+  // translator produced for it (texture: fetch_constant, dimension, is_signed; sampler: fetch_constant, mag, min,
+  // mip, aniso), exactly what PostTranslation would have set. Returns false on malformed records.
+  static bool P3AdoptPrecompiled(Shader::Translation& translation, std::vector<uint8_t> spirv,
+                                 const uint8_t* texture_records, uint32_t texture_count,
+                                 const uint8_t* sampler_records, uint32_t sampler_count);
+
   // Creates a special fragment shader without color outputs - this resets the
   // state of the translator.
   std::vector<uint8_t> CreateDepthOnlyFragmentShader(
