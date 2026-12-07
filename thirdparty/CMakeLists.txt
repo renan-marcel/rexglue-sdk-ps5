@@ -41,8 +41,10 @@ set(REQUIRED_SUBMODULES
     fmt
     utfcpp
     imgui
-    sdl3
 )
+if(NOT REXGLUE_PROSPERO)
+    list(APPEND REQUIRED_SUBMODULES sdl3)
+endif()
 
 if(REXGLUE_USE_VULKAN)
     list(APPEND REQUIRED_SUBMODULES
@@ -177,6 +179,10 @@ set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_BENCH OFF CACHE BOOL "" FORCE)
 set(SPDLOG_INSTALL ON CACHE BOOL "" FORCE)
+if(REX_PLATFORM_PROSPERO OR CMAKE_CXX_COMPILER_TARGET STREQUAL "x86_64-sie-ps5")
+  # The console's libc declares fwrite_unlocked but no system module exports it
+  set(SPDLOG_FWRITE_UNLOCKED OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(spdlog)
 target_compile_options(spdlog PRIVATE -w)
 
@@ -242,8 +248,9 @@ target_include_directories(imgui PUBLIC
 target_compile_options(imgui PRIVATE -w)
 
 #=============================================================================
-# SDL3 - Cross-platform media layer
+# SDL3 - Cross-platform media layer (not used on Prospero)
 #=============================================================================
+if(NOT REXGLUE_PROSPERO)
 set(SDL_INSTALL ON CACHE BOOL "" FORCE)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -302,6 +309,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 add_subdirectory(sdl3)
+endif()
 
 #=============================================================================
 # DXC API headers (vendored from DirectXShaderCompiler, runtime-loaded)
@@ -339,7 +347,15 @@ if(REXGLUE_USE_VULKAN)
 
     # Set policy minimum for older glslang versions with outdated cmake_minimum_required
     set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+    set(_rex_restore_unix OFF)
+    if(REXGLUE_PROSPERO AND NOT UNIX)
+        set(_rex_restore_unix ON)
+        set(UNIX TRUE)
+    endif()
     add_subdirectory(glslang)
+    if(_rex_restore_unix)
+        set(UNIX FALSE)
+    endif()
     # Create alias for older glslang versions that don't provide it
     if(NOT TARGET glslang::SPIRV)
         add_library(glslang::SPIRV ALIAS SPIRV)
@@ -424,6 +440,10 @@ configure_file(
 )
 configure_file(
   "${FFMPEG_OVERLAY_SRC_DIR}/bsf_list.c" "${FFMPEG_OVERLAY_BUILD_DIR}/libavcodec/bsf_list.c"
+  COPYONLY
+)
+configure_file(
+  "${FFMPEG_OVERLAY_SRC_DIR}/config.h" "${FFMPEG_OVERLAY_BUILD_DIR}/config.h"
   COPYONLY
 )
 
@@ -553,6 +573,7 @@ if(IS_ARM64)
     )
 endif()
 
+target_include_directories(libavutil BEFORE PRIVATE "${FFMPEG_OVERLAY_BUILD_DIR}")
 target_include_directories(libavutil
     PUBLIC
         $<BUILD_INTERFACE:${FFMPEG_DIR}>

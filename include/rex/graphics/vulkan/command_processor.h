@@ -434,6 +434,11 @@ class VulkanCommandProcessor : public CommandProcessor {
   void DestroyScratchBuffer();
   bool InitializeOcclusionQueryResources();
   void ShutdownOcclusionQueryResources();
+  // GPU time of each submission, from timestamps around its command buffer
+  // (rex::host_stats::gpu_busy_ns).
+  void InitializeGpuTimer();
+  void ShutdownGpuTimer();
+  void CollectGpuTimer();
   bool BeginGuestOcclusionQuery(uint32_t sample_count_address);
   bool EndGuestOcclusionQuery(uint32_t sample_count_address);
   bool AcquireOcclusionQueryIndex(uint32_t& host_index_out);
@@ -726,6 +731,13 @@ class VulkanCommandProcessor : public CommandProcessor {
   VkAccessFlags scratch_buffer_last_access_mask_ = 0;
   uint64_t scratch_buffer_last_usage_submission_ = 0;
   bool scratch_buffer_used_ = false;
+
+  static constexpr uint32_t kGpuTimerSlots = 256;  // Begin/end query pairs.
+  VkQueryPool gpu_timer_pool_ = VK_NULL_HANDLE;
+  double gpu_timer_ns_per_tick_ = 0.0;
+  uint32_t gpu_timer_next_slot_ = 0;
+  // (submission, slot) of submitted command buffers whose times are not read yet.
+  std::deque<std::pair<uint64_t, uint32_t>> gpu_timer_pending_;
 
   static constexpr uint32_t kMaxOcclusionQueries = 8192;
   VkQueryPool occlusion_query_pool_ = VK_NULL_HANDLE;

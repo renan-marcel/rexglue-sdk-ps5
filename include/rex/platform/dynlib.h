@@ -71,9 +71,9 @@ inline constexpr const char* kVulkanLoader = "libvulkan.1.dylib";
 inline constexpr const char* kRenderDoc = "librenderdoc.dylib";
 inline constexpr const char* kSpirvToolsSdkPath = "lib/libSPIRV-Tools-shared.dylib";
 
-#elif REX_PLATFORM_NX
+#elif REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
 
-// NX: no dynamic loading; the Vulkan loader is the SDK's vulkan.nss, linked directly.
+// NX / Prospero: no dynamic loading of Vulkan; the Vulkan runtime is linked directly.
 inline constexpr const char* kVulkanLoader = "";
 inline constexpr const char* kRenderDoc = "";
 inline constexpr const char* kSpirvToolsSdkPath = "";

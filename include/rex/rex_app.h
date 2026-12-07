@@ -247,6 +247,11 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
 
   // --- Accessors for subclass use ---
   Runtime* runtime() const { return runtime_.get(); }
+
+  /// Shows or hides the performance (debug) overlay, same as the F3 bind.
+  /// Call on the UI thread.
+  void ToggleDebugOverlay();
+  bool IsDebugOverlayVisible() const;
   ui::Window* window() const { return window_.get(); }
   ui::ImGuiDrawer* imgui_drawer() const { return imgui_drawer_.get(); }
   ui::ImmediateDrawer* immediate_drawer() const { return immediate_drawer_.get(); }
@@ -257,6 +262,7 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   const std::filesystem::path& update_data_root() const { return update_data_root_; }
   const std::filesystem::path& cache_root() const { return cache_root_; }
   const std::filesystem::path& metadata_root() const { return metadata_root_; }
+  const std::filesystem::path& config_path() const { return config_path_; }
 
   /// Set a callback that provides guest frame stats to the debug overlay.
   void SetGuestFrameStats(ui::DebugOverlayDialog::FrameStatsProvider provider);

@@ -10,7 +10,9 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include <rex/input/device_assignment.h>
@@ -44,6 +46,11 @@ class InputSystem : public system::IInputSystem {
 
   X_RESULT GetCapabilities(uint32_t user_index, uint32_t flags, X_INPUT_CAPABILITIES* out_caps);
   X_RESULT GetState(uint32_t user_index, X_INPUT_STATE* out_state);
+  /// Same as GetState, without the state filter. For host UI (menus) that
+  /// must read the pad while the guest's view of it is suppressed.
+  X_RESULT GetUnfilteredState(uint32_t user_index, X_INPUT_STATE* out_state);
+  /// Runs on every successful GetState result before the guest sees it.
+  void SetStateFilter(std::function<void(uint32_t user_index, X_INPUT_STATE& state)> filter);
   X_RESULT SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration);
   X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags, X_INPUT_KEYSTROKE* out_keystroke);
 
@@ -51,10 +58,16 @@ class InputSystem : public system::IInputSystem {
   /// Re-enumerates every driver and notifies the assignment when the set
   /// changed.
   void RefreshDevices();
+  X_RESULT GetStateLocked(uint32_t user_index, X_INPUT_STATE* out_state);
   InputDriver* DriverForDevice(DeviceId id);
   const DeviceInfo* DeviceInfoFor(DeviceId id) const;
 
   rex::ui::Window* window_ = nullptr;
+
+  // Guards device enumeration and state reads: the guest and host UI threads
+  // both poll. Recursive because public entry points may nest.
+  std::recursive_mutex state_mutex_;
+  std::function<void(uint32_t, X_INPUT_STATE&)> state_filter_;
 
   std::vector<std::unique_ptr<InputDriver>> drivers_;
 

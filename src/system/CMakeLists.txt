@@ -48,7 +48,11 @@ set(REXSYSTEM_SOURCES
     xex_module.cpp
 )
 
-add_library(rexruntime SHARED ${REXSYSTEM_SOURCES})
+if(REXGLUE_PROSPERO)
+    add_library(rexruntime STATIC ${REXSYSTEM_SOURCES})
+else()
+    add_library(rexruntime SHARED ${REXSYSTEM_SOURCES})
+endif()
 add_library(rex::runtime ALIAS rexruntime)
 add_library(rex::system ALIAS rexruntime)
 add_library(rex::kernel ALIAS rexruntime)
@@ -83,12 +87,27 @@ target_link_libraries(rexruntime
         fmt::fmt
         spdlog::spdlog
         tomlplusplus
-        SDL3::SDL3
     PRIVATE
         aes128
         mspack
         xxHash::xxhash
 )
+if(REXGLUE_PROSPERO)
+    target_include_directories(rexruntime PUBLIC
+        $<BUILD_INTERFACE:${REXGLUE_ROOT}/thirdparty/imgui>
+    )
+    target_link_libraries(rexruntime
+        PUBLIC
+            renderdoc
+        PRIVATE
+            disruptorplus
+            utf8cpp
+            libavcodec
+            libavutil
+    )
+else()
+    target_link_libraries(rexruntime PUBLIC SDL3::SDL3)
+endif()
 
 if(REXGLUE_ENABLE_TRACY)
     # TARGET_NAME is what tells install(EXPORT) this text is a target to

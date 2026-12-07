@@ -46,7 +46,7 @@ std::unique_ptr<memory::MappedMemory> DiscImageEntry::OpenMapped(memory::MappedM
 
   size_t real_offset = data_offset_ + offset;
   size_t real_length = length ? std::min(length, data_size_) : data_size_;
-#if REX_PLATFORM_NX
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
   // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
   if (!mmap_->Prefetch(real_offset, real_length)) {
     return nullptr;

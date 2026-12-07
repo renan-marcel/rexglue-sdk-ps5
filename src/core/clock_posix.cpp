@@ -10,15 +10,20 @@
 #include <rex/chrono/clock.h>
 #include <rex/platform.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX || REX_PLATFORM_PROSPERO,
+              "This file is POSIX-only");
 
 #include <sys/time.h>
+#include <time.h>
 
 #ifdef __APPLE__
 #include <mach/mach_time.h>
 #endif
 #if REX_PLATFORM_NX
 #include <nn/os.h>
+#endif
+#if REX_PLATFORM_PROSPERO
+#include <ps5platform/kernel.h>
 #endif
 
 namespace rex::chrono {
@@ -30,6 +35,9 @@ uint64_t Clock::host_tick_frequency_platform() {
   // so the guest clock ran on garbage (vblank storm: 570,609,396 vblanks in ~40 s, r3).
   // The system tick and its frequency are a consistent pair (19.2 MHz).
   return uint64_t(nn::os::GetSystemTickFrequency());
+#elif REX_PLATFORM_PROSPERO
+  const uint64_t tsc_freq = sceKernelGetTscFrequency();
+  return tsc_freq ? tsc_freq : 1000000000ull;
 #elif defined(__APPLE__)
   mach_timebase_info_data_t info;
   mach_timebase_info(&info);
@@ -48,6 +56,13 @@ uint64_t Clock::host_tick_frequency_platform() {
 uint64_t Clock::host_tick_count_platform() {
 #if REX_PLATFORM_NX
   return uint64_t(nn::os::GetSystemTick().GetInt64Value());
+#elif REX_PLATFORM_PROSPERO
+  if (sceKernelGetTscFrequency() != 0) {
+    return sceKernelReadTsc();
+  }
+  timespec tp{};
+  clock_gettime(CLOCK_MONOTONIC, &tp);
+  return uint64_t(tp.tv_nsec) + uint64_t(tp.tv_sec) * 1000000000ull;
 #elif defined(__APPLE__)
   // mach_absolute_time() returns raw hardware ticks; host_tick_frequency_platform()
   // expresses the rate of these same ticks via mach_timebase_info.

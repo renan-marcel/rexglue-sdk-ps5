@@ -22,6 +22,14 @@
 #include <rex/platform.h>
 #include <rex/platform/dynlib.h>
 
+#if REX_PLATFORM_PROSPERO
+extern "C" {
+__attribute__((weak)) uint32_t rex_gpu_abi_version(void);
+__attribute__((weak)) rex::system::IGraphicsSystem* rex_gpu_create(
+    uint32_t abi_version, const rex::system::GpuCreateInfo* info);
+}
+#endif
+
 namespace rex::system {
 
 namespace {
@@ -55,6 +63,30 @@ std::vector<platform::DynamicLibrary>& LoadedPlugins() {
 }  // namespace
 
 std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::string_view backend) {
+#if REX_PLATFORM_PROSPERO
+  if (name == "xenos" && rex_gpu_abi_version && rex_gpu_create) {
+    uint32_t plugin_abi = rex_gpu_abi_version();
+    if (plugin_abi != kGpuPluginAbiVersion) {
+      REXSYS_ERROR("Static GPU plugin '{}' has ABI version {}, host expects {}", name, plugin_abi,
+                   kGpuPluginAbiVersion);
+      return nullptr;
+    }
+    std::string backend_str(backend);
+    GpuCreateInfo info{};
+    info.struct_size = sizeof(GpuCreateInfo);
+    info.backend = backend_str.c_str();
+    IGraphicsSystem* graphics_system = rex_gpu_create(kGpuPluginAbiVersion, &info);
+    if (!graphics_system) {
+      REXSYS_ERROR("Static GPU plugin '{}' factory returned no graphics system (backend '{}')",
+                   name, backend_str);
+      return nullptr;
+    }
+    REXSYS_DEBUG("Static GPU plugin '{}' initialized", name);
+    return std::unique_ptr<IGraphicsSystem>(graphics_system);
+  }
+  REXSYS_ERROR("Static GPU plugin '{}' is not linked into this executable", name);
+  return nullptr;
+#else
   auto path = rex::filesystem::GetExecutableFolder() / PluginFileName(name);
   if (!std::filesystem::exists(path)) {
     REXSYS_ERROR(
@@ -100,6 +132,7 @@ std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::strin
   LoadedPlugins().push_back(std::move(library));
   REXSYS_DEBUG("GPU plugin '{}' loaded ({})", name, path.filename().string());
   return std::unique_ptr<IGraphicsSystem>(graphics_system);
+#endif
 }
 
 }  // namespace rex::system

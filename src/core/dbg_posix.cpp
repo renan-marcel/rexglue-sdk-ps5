@@ -28,7 +28,9 @@
 namespace rex::debug {
 
 bool IsDebuggerAttached() {
-#if defined(__APPLE__)
+#if REX_PLATFORM_PROSPERO
+  return false;
+#elif defined(__APPLE__)
   // Darwin has no /proc; query the process's traced flag via sysctl.
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
   kinfo_proc process_info = {};

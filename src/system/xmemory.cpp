@@ -165,17 +165,17 @@ bool Memory::Initialize() {
     return false;
   }
   mapping_base_ = views_.all_views[0];
-#elif REX_PLATFORM_NX
-  // N2 (Horizon): the OS picks the region address (AllocateAddressRegion inside
-  // CreateFileMappingHandle); a null-target MapFileView of offset 0 returns it and the
-  // canonical views are carved at that base.
+#elif REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
+  // N2 / Prospero: the OS / platform layer picks the reserved region address inside
+  // CreateFileMappingHandle (outside the GPU window on Prospero); a null-target MapFileView of
+  // offset 0 returns it and the views are carved at that base.
   {
     auto* nx_base = reinterpret_cast<uint8_t*>(rex::memory::MapFileView(
         mapping_, nullptr, 0, rex::memory::PageAccess::kReadWrite, 0));
     mapping_base_ = (nx_base && !MapViews(nx_base)) ? nx_base : nullptr;
   }
   if (!mapping_base_) {
-    REXSYS_ERROR("Unable to map the guest views in the NX address region.");
+    REXSYS_ERROR("Unable to map the guest views in the reserved address region.");
     return false;
   }
 #else
@@ -989,6 +989,22 @@ std::unique_lock<std::recursive_mutex> BaseHeap::AcquireHostPageReconcileLock() 
   return rex::thread::global_critical_region::AcquireDirect();
 }
 
+bool BaseHeap::EnsureHostBacking(uint32_t start_page_number, uint32_t end_page_number) {
+  const uint32_t host_page_size = memory_->system_page_size_;
+  if (page_size_ >= host_page_size) {
+    return true;
+  }
+  // The host pages SyncHostPageAccess will protect for these guest pages.
+  const uint64_t guest_byte_start = uint64_t(start_page_number) << page_size_shift_;
+  const uint64_t guest_byte_end = ((uint64_t(end_page_number) + 1) << page_size_shift_) - 1;
+  const uint32_t host_page_first =
+      uint32_t((guest_byte_start + host_address_offset_) / host_page_size);
+  const uint32_t host_page_last = uint32_t((guest_byte_end + host_address_offset_) / host_page_size);
+  uint8_t* const pointer = membase_ + heap_base_ + size_t(host_page_first) * host_page_size;
+  const size_t length = (size_t(host_page_last - host_page_first) + 1) * host_page_size;
+  return rex::memory::EnsureCommitted(pointer, length);
+}
+
 bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_number) {
   const uint32_t host_page_size = memory_->system_page_size_;
   if (page_size_ >= host_page_size) {
@@ -1434,6 +1450,10 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
       REXSYS_ERROR("BaseHeap::AllocFixed failed to alloc range from host");
       return false;
     }
+  } else if ((allocation_type & memory::kMemoryAllocationCommit) &&
+             !EnsureHostBacking(start_page_number, end_page_number)) {
+    REXSYS_ERROR("BaseHeap::AllocFixed failed to back range on host");
+    return false;
   }
 
   // Set page state.
@@ -1597,6 +1617,10 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
       REXSYS_ERROR("BaseHeap::Alloc failed to alloc range from host");
       return false;
     }
+  } else if ((allocation_type & memory::kMemoryAllocationCommit) &&
+             !EnsureHostBacking(start_page_number, end_page_number)) {
+    REXSYS_ERROR("BaseHeap::Alloc failed to back range on host");
+    return false;
   }
 
   // Set page state.

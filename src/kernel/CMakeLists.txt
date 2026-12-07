@@ -66,4 +66,16 @@ set(REXKERNEL_SOURCES
 list(TRANSFORM REXKERNEL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 target_sources(rexruntime PRIVATE ${REXKERNEL_SOURCES})
 
-target_link_libraries(rexruntime PRIVATE o1heap rexcore rexfilesystem rexui rexaudio rexinput imgui)
+if(REXGLUE_PROSPERO)
+    target_sources(rexruntime PRIVATE
+        $<TARGET_OBJECTS:rexcore>
+        $<TARGET_OBJECTS:rexfilesystem>
+        $<TARGET_OBJECTS:rexui>
+        $<TARGET_OBJECTS:rexaudio>
+        $<TARGET_OBJECTS:rexinput>
+        $<TARGET_OBJECTS:imgui>
+    )
+    target_link_libraries(rexruntime PRIVATE o1heap)
+else()
+    target_link_libraries(rexruntime PRIVATE o1heap rexcore rexfilesystem rexui rexaudio rexinput imgui)
+endif()

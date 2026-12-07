@@ -48,6 +48,9 @@
 #if REX_PLATFORM_NX
 #include <rex/ui/surface_nx.h>
 #endif
+#if REX_PLATFORM_PROSPERO
+#include <rex/ui/surface_prospero.h>
+#endif
 
 REXCVAR_DEFINE_BOOL(present_render_pass_clear, true, "UI/Presenter",
                     "Clear render pass during presentation");
@@ -452,6 +455,11 @@ Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
 #if REX_PLATFORM_NX
   if (instance_extensions.ext_NN_vi_surface) {
     type_flags |= Surface::kTypeFlag_ViNN;
+  }
+#endif
+#if REX_PLATFORM_PROSPERO
+  if (instance_extensions.ext_KHR_display) {
+    type_flags |= Surface::kTypeFlag_DisplayKHR;
   }
 #endif
   return type_flags;
@@ -880,6 +888,124 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
             create_vi_surface ? create_vi_surface(instance, &surface_create_info, nullptr,
                                                   &paint_context_.vulkan_surface)
                               : VK_ERROR_EXTENSION_NOT_PRESENT;
+      } break;
+#endif
+#if REX_PLATFORM_PROSPERO
+      case Surface::kTypeIndex_DisplayKHR: {
+        uint32_t wanted_w = 1920, wanted_h = 1080;
+        new_surface.GetSize(wanted_w, wanted_h);
+
+        auto get_displays = PFN_vkGetPhysicalDeviceDisplayPropertiesKHR(
+            ifn.vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceDisplayPropertiesKHR"));
+        auto get_planes = PFN_vkGetPhysicalDeviceDisplayPlanePropertiesKHR(
+            ifn.vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceDisplayPlanePropertiesKHR"));
+        auto get_modes = PFN_vkGetDisplayModePropertiesKHR(
+            ifn.vkGetInstanceProcAddr(instance, "vkGetDisplayModePropertiesKHR"));
+        auto get_plane_displays = PFN_vkGetDisplayPlaneSupportedDisplaysKHR(
+            ifn.vkGetInstanceProcAddr(instance, "vkGetDisplayPlaneSupportedDisplaysKHR"));
+        auto get_plane_caps = PFN_vkGetDisplayPlaneCapabilitiesKHR(
+            ifn.vkGetInstanceProcAddr(instance, "vkGetDisplayPlaneCapabilitiesKHR"));
+        auto create_display_surface = PFN_vkCreateDisplayPlaneSurfaceKHR(
+            ifn.vkGetInstanceProcAddr(instance, "vkCreateDisplayPlaneSurfaceKHR"));
+
+        if (!get_displays || !get_planes || !get_modes || !get_plane_displays || !get_plane_caps ||
+            !create_display_surface) {
+          vulkan_surface_create_result = VK_ERROR_EXTENSION_NOT_PRESENT;
+          break;
+        }
+
+        const VkPhysicalDevice phys = vulkan_device_->physical_device();
+        uint32_t display_count = 0;
+        if (get_displays(phys, &display_count, nullptr) != VK_SUCCESS || display_count == 0) {
+          vulkan_surface_create_result = VK_ERROR_SURFACE_LOST_KHR;
+          break;
+        }
+        std::vector<VkDisplayPropertiesKHR> displays(display_count);
+        get_displays(phys, &display_count, displays.data());
+
+        uint32_t plane_count = 0;
+        if (get_planes(phys, &plane_count, nullptr) != VK_SUCCESS || plane_count == 0) {
+          vulkan_surface_create_result = VK_ERROR_SURFACE_LOST_KHR;
+          break;
+        }
+        std::vector<VkDisplayPlanePropertiesKHR> planes(plane_count);
+        get_planes(phys, &plane_count, planes.data());
+
+        VkDisplayKHR chosen_display = VK_NULL_HANDLE;
+        VkDisplayModeKHR chosen_mode = VK_NULL_HANDLE;
+        VkExtent2D chosen_extent{wanted_w, wanted_h};
+        bool found_mode = false;
+        for (const auto& disp : displays) {
+          uint32_t mode_count = 0;
+          if (get_modes(phys, disp.display, &mode_count, nullptr) != VK_SUCCESS ||
+              mode_count == 0) {
+            continue;
+          }
+          std::vector<VkDisplayModePropertiesKHR> modes(mode_count);
+          get_modes(phys, disp.display, &mode_count, modes.data());
+          chosen_display = disp.display;
+          chosen_mode = modes[0].displayMode;
+          chosen_extent = modes[0].parameters.visibleRegion;
+          found_mode = true;
+          for (const auto& m : modes) {
+            if (m.parameters.visibleRegion.width == wanted_w &&
+                m.parameters.visibleRegion.height == wanted_h) {
+              chosen_mode = m.displayMode;
+              chosen_extent = m.parameters.visibleRegion;
+              break;
+            }
+          }
+          break;
+        }
+        if (!found_mode) {
+          vulkan_surface_create_result = VK_ERROR_SURFACE_LOST_KHR;
+          break;
+        }
+
+        uint32_t chosen_plane = UINT32_MAX;
+        for (uint32_t pi = 0; pi < plane_count; ++pi) {
+          uint32_t supp_count = 0;
+          if (get_plane_displays(phys, pi, &supp_count, nullptr) != VK_SUCCESS || supp_count == 0) {
+            continue;
+          }
+          std::vector<VkDisplayKHR> supp(supp_count);
+          get_plane_displays(phys, pi, &supp_count, supp.data());
+          if (std::find(supp.begin(), supp.end(), chosen_display) != supp.end()) {
+            chosen_plane = pi;
+            break;
+          }
+        }
+        if (chosen_plane == UINT32_MAX) {
+          vulkan_surface_create_result = VK_ERROR_SURFACE_LOST_KHR;
+          break;
+        }
+
+        VkDisplayPlaneCapabilitiesKHR plane_caps{};
+        get_plane_caps(phys, chosen_mode, chosen_plane, &plane_caps);
+        VkDisplayPlaneAlphaFlagBitsKHR alpha_mode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
+        if (plane_caps.supportedAlpha & VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR) {
+          alpha_mode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
+        } else if (plane_caps.supportedAlpha & VK_DISPLAY_PLANE_ALPHA_GLOBAL_BIT_KHR) {
+          alpha_mode = VK_DISPLAY_PLANE_ALPHA_GLOBAL_BIT_KHR;
+        } else if (plane_caps.supportedAlpha &
+                   VK_DISPLAY_PLANE_ALPHA_PER_PIXEL_PREMULTIPLIED_BIT_KHR) {
+          alpha_mode = VK_DISPLAY_PLANE_ALPHA_PER_PIXEL_PREMULTIPLIED_BIT_KHR;
+        } else if (plane_caps.supportedAlpha & VK_DISPLAY_PLANE_ALPHA_PER_PIXEL_BIT_KHR) {
+          alpha_mode = VK_DISPLAY_PLANE_ALPHA_PER_PIXEL_BIT_KHR;
+        }
+
+        VkDisplaySurfaceCreateInfoKHR surface_create_info{};
+        surface_create_info.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;
+        surface_create_info.displayMode = chosen_mode;
+        surface_create_info.planeIndex = chosen_plane;
+        surface_create_info.planeStackIndex = planes[chosen_plane].currentStackIndex;
+        surface_create_info.transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        surface_create_info.globalAlpha = 1.0f;
+        surface_create_info.alphaMode = alpha_mode;
+        surface_create_info.imageExtent = chosen_extent;
+
+        vulkan_surface_create_result = create_display_surface(
+            instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
       } break;
 #endif
       default:

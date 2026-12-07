@@ -45,7 +45,15 @@ endfunction()
 # runtime DLL staging is the host's job (see rexglue_configure_target).
 #==========================================================
 function(rexglue_apply_target_settings target_name)
-    if(UNIX AND NOT APPLE)
+    set(_rex_is_prospero OFF)
+    if(REXGLUE_PROSPERO OR CMAKE_CXX_COMPILER_TARGET STREQUAL "x86_64-sie-ps5" OR
+       CMAKE_SYSTEM_NAME STREQUAL "Prospero")
+        set(_rex_is_prospero ON)
+    endif()
+
+    if(_rex_is_prospero)
+        target_compile_options(${target_name} PRIVATE -mcmodel=small)
+    elseif(UNIX AND NOT APPLE)
         # Large executable support
         if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
             target_link_options(${target_name} PRIVATE -Wl,--no-relax)
@@ -77,14 +85,26 @@ endfunction()
 function(rexglue_configure_target target_name)
     cmake_parse_arguments(ARG "" "" "GPU_PLUGINS" ${ARGN})
 
-    target_sources(${target_name} PRIVATE
-        ${REXGLUE_SHARE_DIR}/windowed_app_main_sdl.cpp
-        ${REXGLUE_SHARE_DIR}/rex_app.cpp)
+    set(_rex_is_prospero OFF)
+    if(REXGLUE_PROSPERO OR CMAKE_CXX_COMPILER_TARGET STREQUAL "x86_64-sie-ps5" OR
+       CMAKE_SYSTEM_NAME STREQUAL "Prospero")
+        set(_rex_is_prospero ON)
+    endif()
+
+    if(_rex_is_prospero)
+        target_sources(${target_name} PRIVATE
+            ${REXGLUE_SHARE_DIR}/windowed_app_main_prospero.cpp
+            ${REXGLUE_SHARE_DIR}/rex_app.cpp)
+    else()
+        target_sources(${target_name} PRIVATE
+            ${REXGLUE_SHARE_DIR}/windowed_app_main_sdl.cpp
+            ${REXGLUE_SHARE_DIR}/rex_app.cpp)
+    endif()
 
     target_compile_definitions(${target_name} PRIVATE
         REXGLUE_BUILD_CONFIG="$<CONFIG>")
 
-    if(UNIX AND NOT APPLE)
+    if(UNIX AND NOT APPLE AND NOT _rex_is_prospero)
         set_target_properties(${target_name} PROPERTIES
             INSTALL_RPATH "$ORIGIN"
             BUILD_WITH_INSTALL_RPATH ON
@@ -157,12 +177,18 @@ function(rexglue_configure_target target_name)
                 "rexglue_configure_target: unknown GPU plugin '${_plugin}' "
                 "(no target rexgpu-${_plugin} or rex::gpu-${_plugin})")
         endif()
-        add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:${_plugin_target}>
-                $<TARGET_FILE_DIR:${target_name}>
-            VERBATIM
-        )
+        if(_rex_is_prospero)
+            target_link_options(${target_name} PRIVATE
+                "-Wl,--whole-archive" "$<TARGET_FILE:${_plugin_target}>" "-Wl,--no-whole-archive")
+            target_link_libraries(${target_name} PRIVATE ${_plugin_target})
+        else()
+            add_custom_command(TARGET ${target_name} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_FILE:${_plugin_target}>
+                    $<TARGET_FILE_DIR:${target_name}>
+                VERBATIM
+            )
+        endif()
         unset(_plugin_target)
     endforeach()
 

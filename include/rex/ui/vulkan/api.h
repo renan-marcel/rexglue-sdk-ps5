@@ -68,6 +68,13 @@
 #endif
 #endif
 
+#if REX_PLATFORM_PROSPERO
+// Prospero links RADV (libvulkan_radeon.ps5.a) directly and presents via VK_KHR_display.
+#ifndef VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL
+#define VULKAN_HPP_ENABLE_DYNAMIC_LOADER_TOOL 0
+#endif
+#endif
+
 #if REX_PLATFORM_MAC
 #ifndef VK_USE_PLATFORM_METAL_EXT
 #define VK_USE_PLATFORM_METAL_EXT

@@ -13,6 +13,7 @@
 
 #include <rex/platform.h>
 #include <cstddef>
+#include <cstdint>
 
 #if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 #if REX_PLATFORM_MAC && !defined(_XOPEN_SOURCE)
@@ -71,6 +72,15 @@ struct Fiber {
   void (*entry_)(void*) = nullptr;
   void* arg_ = nullptr;
   bool is_thread_fiber_ = false;
+#elif REX_PLATFORM_PROSPERO
+  uint64_t regs_[9]{};
+  void* stack_ = nullptr;
+  size_t stack_size_ = 0;
+  void (*entry_)(void*) = nullptr;
+  void* arg_ = nullptr;
+  bool is_thread_fiber_ = false;
+
+  static void Trampoline();
 #endif
 };
 

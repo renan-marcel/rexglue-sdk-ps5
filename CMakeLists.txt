@@ -18,10 +18,21 @@ project(ReXGlue
 #==========================================================
 # Build Options
 #==========================================================
+set(REXGLUE_PROSPERO OFF)
+if(CMAKE_CXX_COMPILER_TARGET STREQUAL "x86_64-sie-ps5" OR CMAKE_SYSTEM_NAME STREQUAL "Prospero")
+    set(REXGLUE_PROSPERO ON)
+endif()
+
 option(REXGLUE_BUILD_TESTS       "Build PPC instruction and unit tests" OFF)
 option(REXGLUE_ENABLE_SANITIZERS "Enable UndefinedBehaviorSanitizer" OFF)
 option(REXGLUE_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (experimental)" OFF)
-option(REXGLUE_ENABLE_TRACY                "Enable Tracy profiler integration" ON)
+if(REXGLUE_PROSPERO)
+    option(REXGLUE_ENABLE_TRACY "Enable Tracy profiler integration" OFF)
+    option(REXGLUE_BUILD_TOOLS  "Build host codegen library and rexglue CLI" OFF)
+else()
+    option(REXGLUE_ENABLE_TRACY "Enable Tracy profiler integration" ON)
+    option(REXGLUE_BUILD_TOOLS  "Build host codegen library and rexglue CLI" ON)
+endif()
 option(REXGLUE_ENABLE_PERF_COUNTERS        "Enable lightweight perf counter registry and overlay" ON)
 # Propagate profiling defines globally (compiled out in Release)
 if(REXGLUE_ENABLE_TRACY)
@@ -116,10 +127,10 @@ endfunction()
 
 if(NOT WIN32)
     # Use appropriate code model based on architecture
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND NOT APPLE)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND NOT APPLE AND NOT REXGLUE_PROSPERO)
         # Large code model on Linux x86_64 for linking with very large recompiled executables (35MB+).
-        # macOS uses small: the ld64 linker on macOS 15+ rejects text relocations produced
-        # by -mcmodel=large, and macOS maps binaries in the low address space so ±2GB is sufficient.
+        # macOS and Prospero PIE use small: +-2GB covers the recompiled title and avoids GOT64/text
+        # relocations rejected by platform PIE linkers.
         add_compile_options(-mcmodel=large)
     else()
         add_compile_options(-mcmodel=small)
@@ -158,6 +169,10 @@ if(WIN32)
         message(FATAL_ERROR "Unsupported Windows architecture: ${REX_TARGET_PROCESSOR}")
     endif()
     add_compile_definitions(REX_PLATFORM_WINDOWS=1)
+elseif(REXGLUE_PROSPERO)
+    set(REX_PLATFORM "prospero-amd64")
+    add_compile_definitions(REX_PLATFORM_PROSPERO=1)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fexceptions> $<$<COMPILE_LANGUAGE:CXX>:-frtti>)
 elseif(UNIX AND NOT APPLE)
     if(REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
         set(REX_PLATFORM "linux-amd64")
@@ -259,8 +274,10 @@ add_subdirectory(src/audio)
 add_subdirectory(src/graphics)
 add_subdirectory(src/system)
 add_subdirectory(src/kernel)
-add_subdirectory(src/codegen)
-add_subdirectory(src/rexglue)
+if(REXGLUE_BUILD_TOOLS)
+    add_subdirectory(src/codegen)
+    add_subdirectory(src/rexglue)
+endif()
 
 # Add tests subdirectory if tests are enabled
 if(REXGLUE_BUILD_TESTS)

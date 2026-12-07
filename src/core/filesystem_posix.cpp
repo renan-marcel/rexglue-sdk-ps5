@@ -31,13 +31,15 @@
 #include <rex/string.h>
 
 #include <dirent.h>
+#if !REX_PLATFORM_PROSPERO
 #include <ftw.h>
+#endif
 #include <libgen.h>
 #include <pwd.h>
 
-// macOS off_t is 64-bit with no *64 large-file variants; Linux keeps the
-// explicit *64 forms for legacy 32-bit off_t distributions.
-#if defined(__APPLE__)
+// macOS and FreeBSD/Prospero off_t are 64-bit with no *64 large-file variants;
+// Linux keeps the explicit *64 forms for legacy 32-bit off_t distributions.
+#if defined(__APPLE__) || REX_PLATFORM_PROSPERO
 using rex_off64_t = off_t;
 #define rex_fseeko64 fseeko
 #define rex_ftello64 ftello
@@ -70,7 +72,9 @@ std::filesystem::path to_path(const std::u16string_view source) {
 namespace filesystem {
 
 std::filesystem::path GetExecutablePath() {
-#if defined(__APPLE__)
+#if REX_PLATFORM_PROSPERO
+  return "/app0/eboot.bin";
+#elif defined(__APPLE__)
   // Darwin has no /proc; query the executable path via the dyld API. The first
   // call reports the required buffer size.
   uint32_t executable_path_size = 0;
@@ -114,13 +118,17 @@ std::filesystem::path GetUserFolder() {
     return std::filesystem::path(*home) / ".local" / "share";
   }
 
+#if REX_PLATFORM_PROSPERO
+  return "/data";
+#else
   // if HOME not set, fall back to passwd entry
   struct passwd pw1;
-  struct passwd* pw;
+  struct passwd* pw = nullptr;
   char buf[4096];  // could potentionally lower this
   getpwuid_r(getuid(), &pw1, buf, sizeof(buf), &pw);
   assert(&pw1 == pw);  // sanity check
   return std::filesystem::path(pw->pw_dir) / ".local" / "share";
+#endif
 }
 
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
@@ -154,11 +162,13 @@ bool TruncateStdioFile(FILE* file, uint64_t length) {
   return true;
 }
 
+#if !REX_PLATFORM_PROSPERO
 static int removeCallback(const char* fpath, const struct stat* sb, int typeflag,
                           struct FTW* ftwbuf) {
   int rv = remove(fpath);
   return rv;
 }
+#endif
 
 static uint64_t convertUnixtimeToWinFiletime(time_t unixtime) {
   // Linux uses number of seconds since 1/1/1970, and Windows uses

@@ -24,8 +24,8 @@ add_library(rexcore OBJECT
 )
 add_library(rex::core ALIAS rexcore)
 
-if(APPLE)
-    # Apple's libc++ still gates std::jthread/std::stop_token behind the
+if(APPLE OR REXGLUE_PROSPERO)
+    # Apple's and Prospero's libc++ gate std::jthread/std::stop_token behind the
     # experimental-library feature flag. Only timer_queue.cpp uses them, and
     # neither type crosses a header boundary.
     set_source_files_properties(timer_queue.cpp PROPERTIES
@@ -53,6 +53,25 @@ if(WIN32)
         threading_win.cpp
     )
     target_compile_definitions(rexcore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+elseif(REXGLUE_PROSPERO)
+    target_sources(rexcore PRIVATE
+        atomic_posix.cpp
+        clock_posix.cpp
+        dbg_posix.cpp
+        dynlib_posix.cpp
+        exception_handler_posix.cpp
+        filesystem_posix.cpp
+        fiber_prospero.cpp
+        mapped_memory_prospero.cpp
+        math_gcc.cpp
+        memory_prospero.cpp
+        platform/console_posix.cpp
+        platform/env_posix.cpp
+        seh_posix.cpp
+        socket_posix.cpp
+        system_posix.cpp
+        threading_posix.cpp
+    )
 elseif(UNIX)
     # Linux and macOS/Darwin share the POSIX sources; Darwin-specific behavior
     # is selected inside them with #if defined(__APPLE__).
@@ -100,7 +119,7 @@ target_include_directories(rexcore PRIVATE
 
 if(APPLE)
     target_link_libraries(rexcore PRIVATE pthread)
-elseif(UNIX)
+elseif(UNIX AND NOT REXGLUE_PROSPERO)
     target_link_libraries(rexcore PRIVATE pthread rt dl)
 endif()
 

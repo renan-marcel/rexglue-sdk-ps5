@@ -98,6 +98,21 @@ bool IsWritableExecutableMemoryPreferred();
 void* AllocFixed(void* base_address, size_t length, AllocationType allocation_type,
                  PageAccess access);
 
+// Gives physical backing to every page of [base_address, base_address + length)
+// that has none, leaving newly backed pages without access and every page that
+// was already backed untouched. Guest heaps whose pages are smaller than host
+// pages never call AllocFixed for a commit; they only reconcile protection.
+// That suffices where guest views are file mappings the kernel fills on first
+// touch, and there this is a no-op. Prospero's arena is reserved without
+// backing, so a protection change alone leaves the page unbacked.
+#if REX_PLATFORM_PROSPERO
+bool EnsureCommitted(void* base_address, size_t length);
+#else
+inline bool EnsureCommitted(void*, size_t) {
+  return true;
+}
+#endif
+
 // Deallocates and/or releases the given block of memory.
 // When releasing memory length must be zero, as all pages in the region are
 // released.
