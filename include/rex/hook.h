@@ -18,6 +18,7 @@
 #include <fmt/format.h>
 
 #include <rex/logging.h>
+#include <rex/platform.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/function.h>
 #include <rex/system/kernel_state.h>
@@ -68,16 +69,29 @@
     ctx.r3.u64 = (value);                                                                 \
   }
 
+// Static platforms link the runtime into the title, where no DLL boundary lets the
+// application's own definition of an export (e.g. a game's __imp__XamSwapDisc) take
+// precedence over the runtime's. There the runtime's exports are weak: a strong
+// application symbol replaces them, as an executable's does over the DLL on Windows.
+#if REX_PLATFORM_PROSPERO
+#define REX_EXPORT_LINKAGE(name) extern "C" __attribute__((weak)) REX_FUNC(name);
+#else
+#define REX_EXPORT_LINKAGE(name)
+#endif
+
 // Export: hook + register in global registry for kernel ordinal lookup.
 #define REX_EXPORT(name, function) \
+  REX_EXPORT_LINKAGE(name)         \
   REX_HOOK(name, function)         \
   static rex::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
 
 #define REX_EXPORT_STUB(name) \
+  REX_EXPORT_LINKAGE(name)    \
   REX_STUB(name)              \
   static rex::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
 
 #define REX_EXPORT_STUB_RETURN(name, retval) \
+  REX_EXPORT_LINKAGE(name)                   \
   REX_STUB_RETURN(name, retval)              \
   static rex::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
 

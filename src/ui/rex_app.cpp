@@ -38,6 +38,15 @@
 #include <rex/system/achievement_manager.h>
 #include <rex/system/gpu_plugin.h>
 #include <rex/system/kernel_state.h>
+
+#if REX_PLATFORM_PROSPERO
+// Sony system imports: C linkage at file scope (a block-scope extern inside
+// namespace rex would name rex::sceSystemServiceLoadExec, which nothing exports).
+extern "C" {
+int sceSystemServiceLoadExec(const char* path, const char* const* argv);
+int sceKernelUsleep(uint32_t microseconds);
+}
+#endif
 #include <rex/system/xthread.h>
 #include <rex/ui/graphics_provider.h>
 #include <rex/ui/keybinds.h>
@@ -529,8 +538,6 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
   REXLOG_INFO("Title terminated; hard-exiting process.");
   rex::FlushLogging();
 #if REX_PLATFORM_PROSPERO
-  extern int sceSystemServiceLoadExec(const char* path, const char* const* argv);
-  extern int sceKernelUsleep(uint32_t microseconds);
   (void)sceSystemServiceLoadExec("exit", nullptr);
   for (;;) {
     sceKernelUsleep(100000);

@@ -179,6 +179,10 @@ set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_BENCH OFF CACHE BOOL "" FORCE)
 set(SPDLOG_INSTALL ON CACHE BOOL "" FORCE)
+if(REX_PLATFORM_PROSPERO OR CMAKE_CXX_COMPILER_TARGET STREQUAL "x86_64-sie-ps5")
+  # The console's libc declares fwrite_unlocked but no system module exports it
+  set(SPDLOG_FWRITE_UNLOCKED OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(spdlog)
 target_compile_options(spdlog PRIVATE -w)
 
