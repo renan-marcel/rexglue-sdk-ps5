@@ -179,8 +179,10 @@ void MaskUncommittedSubpages(uintptr_t unit_vaddr, size_t unit_count, uintptr_t 
   }
 }
 
+// only_new: back the units that have no backing yet and leave them without access, touching
+// neither the protection of units already backed nor the range as a whole (EnsureCommitted).
 bool CommitFileMappingRange(FileMapping& fm, const MappingView& view, uintptr_t addr, size_t length,
-                            PageAccess access) {
+                            PageAccess access, bool only_new = false) {
   const uintptr_t page_begin = AlignDown(addr, kPage);
   const uintptr_t page_end = rex::round_up(addr + length, kPage);
   if (page_end > view.base + view.length) {
@@ -225,7 +227,11 @@ bool CommitFileMappingRange(FileMapping& fm, const MappingView& view, uintptr_t 
       for (size_t k = u; k < j; ++k) {
         fm.unit_state[k] = -2;
       }
-      MaskUncommittedSubpages(block_vaddr, j - u, page_begin, page_end);
+      if (only_new) {
+        (void)sceKernelMprotect(reinterpret_cast<void*>(block_vaddr), block_bytes, 0);
+      } else {
+        MaskUncommittedSubpages(block_vaddr, j - u, page_begin, page_end);
+      }
     } else {
       while (j < u1 && (j - u) < kMaxShmChunkUnits && fm.unit_state[j] == -1 &&
              ViewsMaskForUnit(fm, j) == mask) {
@@ -272,11 +278,18 @@ bool CommitFileMappingRange(FileMapping& fm, const MappingView& view, uintptr_t 
         fm.unit_state[k] = block_idx;
       }
       const uintptr_t primary_vaddr = view.base + (u * kDirectUnit - view.file_offset);
-      MaskUncommittedSubpages(primary_vaddr, block_units, page_begin, page_end);
+      if (only_new) {
+        (void)sceKernelMprotect(reinterpret_cast<void*>(primary_vaddr), block_bytes, 0);
+      } else {
+        MaskUncommittedSubpages(primary_vaddr, block_units, page_begin, page_end);
+      }
     }
     u = j;
   }
 
+  if (only_new) {
+    return true;
+  }
   const int prot = ToPs5KernelProt(access);
   if (sceKernelMprotect(reinterpret_cast<void*>(page_begin), page_end - page_begin, prot) != 0) {
     REXSYS_ERROR("memory_prospero: sceKernelMprotect(0x{:X}, 0x{:X}, 0x{:X}) failed", page_begin,
@@ -375,6 +388,21 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
   }
   g_private_regions.push_back({reinterpret_cast<uintptr_t>(reserved), aligned_size, true});
   return reserved;
+}
+
+bool EnsureCommitted(void* base_address, size_t length) {
+  if (!base_address || length == 0) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const uintptr_t addr = reinterpret_cast<uintptr_t>(base_address);
+  MappingView* view = nullptr;
+  FileMapping* fm = FindMappingByAddress(addr, &view);
+  if (!fm || !view) {
+    // Outside the guest views (private regions, the arena hole): AllocFixed backs those itself.
+    return true;
+  }
+  return CommitFileMappingRange(*fm, *view, addr, length, PageAccess::kNoAccess, /*only_new=*/true);
 }
 
 bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocation_type) {

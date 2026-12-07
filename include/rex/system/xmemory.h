@@ -36,10 +36,11 @@ namespace rex::memory::detail {
 /// sets host_address_offset when allocation_granularity() > 0x1000:
 ///   - Windows:        64KB granularity  -> offset
 ///   - macOS arm64:    16KB granularity  -> offset
+///   - Prospero:       64KB direct-memory unit -> offset
 ///   - macOS x86_64:    4KB granularity  -> no offset
 ///   - Linux (any):     4KB granularity  -> no offset (mmap handles it natively)
 constexpr u32 PhysicalHostOffset([[maybe_unused]] u32 guest_addr) noexcept {
-#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && defined(__aarch64__))
+#if REX_PLATFORM_WIN32 || REX_PLATFORM_PROSPERO || (REX_PLATFORM_MAC && defined(__aarch64__))
   return (guest_addr >= 0xE0000000u) ? 0x1000u : 0u;
 #else
   return 0u;
@@ -233,6 +234,9 @@ class BaseHeap {
   // Callers must hold the global critical region - see
   // AcquireHostPageReconcileLock.
   bool SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_number);
+  // Backs the host pages under a commit when guest pages are smaller than host pages
+  // (rex::memory::EnsureCommitted); SyncHostPageAccess then grants their access.
+  bool EnsureHostBacking(uint32_t start_page_number, uint32_t end_page_number);
 
   // Acquires the global critical region for operations that will run the host
   // page reconcile pass, which reads watch state guarded by it.
