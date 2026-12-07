@@ -157,11 +157,15 @@ bool ReXApp::SetupEnvironment() {
 
   std::filesystem::path default_config = exe_dir / (std::string(GetName()) + ".toml");
 #if REX_PLATFORM_PROSPERO
-  // Prefer a writable override in /data/<app>/<app>.toml over read-only /app0/<app>.toml.
-  std::error_code cfg_ec;
-  auto user_cfg = user_dir / (std::string(GetName()) + ".toml");
-  if (std::filesystem::exists(user_cfg, cfg_ec)) {
-    default_config = std::move(user_cfg);
+  // The title's /app0/<app>.toml is read-only; a writable /data/<app>/<app>.toml (written by an
+  // in-game settings menu) is layered on top of it after it loads. Without a title config the
+  // user file is the config.
+  std::filesystem::path user_override_config = user_dir / (std::string(GetName()) + ".toml");
+  {
+    std::error_code cfg_ec;
+    if (!std::filesystem::exists(default_config, cfg_ec)) {
+      default_config = user_override_config;
+    }
   }
 #endif
   PathConfig path_config{game_dir, user_dir, update_dir, cache_dir, metadata_dir, default_config};
@@ -177,6 +181,15 @@ bool ReXApp::SetupEnvironment() {
   // Load config FIRST so log cvars have final values
   if (std::filesystem::exists(config_path_))
     rex::cvar::LoadConfig(config_path_);
+#if REX_PLATFORM_PROSPERO
+  {
+    std::error_code cfg_ec;
+    if (user_override_config != config_path_ &&
+        std::filesystem::exists(user_override_config, cfg_ec)) {
+      rex::cvar::LoadConfig(user_override_config);
+    }
+  }
+#endif
 
   // Late-phase logging
   std::string log_file_cvar = REXCVAR_GET(log_file);
