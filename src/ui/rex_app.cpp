@@ -423,14 +423,8 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
   // gated eager font upload in SetImmediateDrawer is skipped (font uploads
   // lazily on the first Draw instead).
   imgui_drawer_->SetPresenterAndImmediateDrawer(presenter, drawer);
-  rex::ui::RegisterBind("bind_debug_overlay", "F3", "Toggle debug overlay", [this] {
-    if (debug_overlay_) {
-      debug_overlay_.reset();
-    } else {
-      debug_overlay_ =
-          std::make_unique<ui::DebugOverlayDialog>(imgui_drawer_.get(), frame_stats_provider_);
-    }
-  });
+  rex::ui::RegisterBind("bind_debug_overlay", "F3", "Toggle debug overlay",
+                        [this] { ToggleDebugOverlay(); });
   rex::ui::RegisterBind("bind_console", "Backtick", "Toggle console overlay", [this] {
     if (console_overlay_) {
       console_overlay_.reset();
@@ -454,6 +448,19 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
   });
 
   OnCreateDialogs(imgui_drawer_.get());
+}
+
+void ReXApp::ToggleDebugOverlay() {
+  if (debug_overlay_) {
+    debug_overlay_.reset();
+  } else if (imgui_drawer_) {
+    debug_overlay_ =
+        std::make_unique<ui::DebugOverlayDialog>(imgui_drawer_.get(), frame_stats_provider_);
+  }
+}
+
+bool ReXApp::IsDebugOverlayVisible() const {
+  return debug_overlay_ != nullptr;
 }
 
 void ReXApp::LaunchModule() {
