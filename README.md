@@ -22,6 +22,10 @@ ReXGlue recompiles Xbox 360 PowerPC code into C++ ahead of time, so it runs nati
 
 Guides, the CLI reference and the API reference are at [docs.rexglue.com](https://docs.rexglue.com).
 
+## PlayStation 5 port
+
+The [Prospero bring-up](docs/PS5_BRINGUP.md) documents the initial diagnostic build and the hardware validation for PS5 Fat, Slim and Pro.
+
 ## Builds
 
 | Channel | CI | Download |
