@@ -32,6 +32,12 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInst
 extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance,
                                                      const VkAllocationCallbacks* pAllocator);
 #endif
+#if REX_PLATFORM_PROSPERO
+// Prospero: RADV (libvulkan_radeon.ps5.a) is linked directly into the title and exports its ICD
+// dispatch entry point; vkDestroyInstance is resolved through it once the instance exists.
+extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance,
+                                                                              const char* pName);
+#endif
 
 REXCVAR_DEFINE_BOOL(vulkan_log_debug_messages, true, "UI/Vulkan", "Log Vulkan debug messages");
 
@@ -86,6 +92,14 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   loader_loaded = true;
   ifn.vkGetInstanceProcAddr = &::vkGetInstanceProcAddr;
   ifn.vkDestroyInstance = &::vkDestroyInstance;
+#elif REX_PLATFORM_PROSPERO
+  loader_loaded = true;
+  ifn.vkGetInstanceProcAddr = &::vk_icdGetInstanceProcAddr;
+  functions_loaded &= ifn.vkGetInstanceProcAddr != nullptr;
+  if (ifn.vkGetInstanceProcAddr) {
+    ifn.vkDestroyInstance =
+        PFN_vkDestroyInstance(ifn.vkGetInstanceProcAddr(nullptr, "vkDestroyInstance"));
+  }
 #else
   loader_loaded = vulkan_instance->loader_.Load(platform::lib_names::kVulkanLoader);
   if (!loader_loaded) {
@@ -94,7 +108,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   }
 #endif
 
-#if !REX_PLATFORM_NX
+#if !REX_PLATFORM_NX && !REX_PLATFORM_PROSPERO
 #define XE_VULKAN_LOAD_LOADER_FUNCTION(name) \
   functions_loaded &= (ifn.name = vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
   XE_VULKAN_LOAD_LOADER_FUNCTION(vkGetInstanceProcAddr);
@@ -183,6 +197,11 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     // #63 (N2).
     requested_extensions.emplace("VK_NN_vi_surface",
                                  &vulkan_instance->extensions_.ext_NN_vi_surface);
+#endif
+#if REX_PLATFORM_PROSPERO
+    // #3.
+    requested_extensions.emplace("VK_KHR_display",
+                                 &vulkan_instance->extensions_.ext_KHR_display);
 #endif
   }
 
@@ -402,6 +421,12 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
                  vk::to_string(vk::Result(instance_create_result)));
     return nullptr;
   }
+
+#if REX_PLATFORM_PROSPERO
+  functions_loaded &=
+      (ifn.vkDestroyInstance = PFN_vkDestroyInstance(
+           ifn.vkGetInstanceProcAddr(vulkan_instance->instance_, "vkDestroyInstance"))) != nullptr;
+#endif
 
   // Load instance functions.
 

@@ -109,6 +109,9 @@ class VulkanInstance {
 #ifdef VK_USE_PLATFORM_VI_NN
     bool ext_NN_vi_surface = false;  // #63 (N2)
 #endif
+#if REX_PLATFORM_PROSPERO
+    bool ext_KHR_display = false;  // #3
+#endif
     bool ext_1_1_KHR_get_physical_device_properties2 = false;  // #60
     bool ext_EXT_debug_utils = false;                          // #129
     bool ext_KHR_portability_enumeration = false;              // #395

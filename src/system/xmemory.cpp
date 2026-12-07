@@ -165,17 +165,17 @@ bool Memory::Initialize() {
     return false;
   }
   mapping_base_ = views_.all_views[0];
-#elif REX_PLATFORM_NX
-  // N2 (Horizon): the OS picks the region address (AllocateAddressRegion inside
-  // CreateFileMappingHandle); a null-target MapFileView of offset 0 returns it and the
-  // canonical views are carved at that base.
+#elif REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
+  // N2 / Prospero: the OS / platform layer picks the reserved region address inside
+  // CreateFileMappingHandle (outside the GPU window on Prospero); a null-target MapFileView of
+  // offset 0 returns it and the views are carved at that base.
   {
     auto* nx_base = reinterpret_cast<uint8_t*>(rex::memory::MapFileView(
         mapping_, nullptr, 0, rex::memory::PageAccess::kReadWrite, 0));
     mapping_base_ = (nx_base && !MapViews(nx_base)) ? nx_base : nullptr;
   }
   if (!mapping_base_) {
-    REXSYS_ERROR("Unable to map the guest views in the NX address region.");
+    REXSYS_ERROR("Unable to map the guest views in the reserved address region.");
     return false;
   }
 #else

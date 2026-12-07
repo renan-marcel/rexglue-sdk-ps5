@@ -45,7 +45,7 @@ bool DiscImageDevice::Initialize() {
     return false;
   }
 
-#if REX_PLATFORM_NX
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
   // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
   if (!mmap_->Prefetch(state.root_offset, state.root_size)) {
     REXFS_ERROR("Disc image root directory read failed");
@@ -99,7 +99,7 @@ DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
   if (state->size < state->game_offset + (32 * kXESectorSize)) {
     return Error::kErrorReadError;
   }
-#if REX_PLATFORM_NX
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
   // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
   if (!mmap_->Prefetch(state->game_offset + (32 * kXESectorSize), kXESectorSize)) {
     return Error::kErrorReadError;
@@ -125,7 +125,7 @@ bool DiscImageDevice::VerifyMagic(ParseState* state, size_t offset) {
   if (offset >= state->size) {
     return false;
   }
-#if REX_PLATFORM_NX
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
   // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
   if (!mmap_->Prefetch(offset, 20)) {
     return false;
@@ -188,7 +188,7 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer, uint16
         return false;
       }
       // Read child list.
-#if REX_PLATFORM_NX
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
       if (!mmap_->Prefetch(state->game_offset + (sector * kXESectorSize), length)) {
         return false;
       }

@@ -19,7 +19,11 @@
 #include <rex/input/input_system.h>
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/input/nop/nop_input_driver.h>
+#if REX_PLATFORM_PROSPERO
+#include <rex/input/prospero/prospero_pad_input_driver.h>
+#elif !REX_PLATFORM_NX
 #include <rex/input/sdl/sdl_input_driver.h>
+#endif
 #include <rex/input/state_merge.h>
 #include <rex/input/xinput/xinput_input_driver.h>
 #include <rex/logging.h>
@@ -342,11 +346,20 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
     }
 #endif
 
-#if !REX_PLATFORM_NX  // N2: no SDL on Horizon; the NOP driver below is the NX input until nn::hid lands
+#if !REX_PLATFORM_NX && !REX_PLATFORM_PROSPERO  // N2 / Prospero: no SDL
     if (REXCVAR_GET(input_backend) == "sdl") {
       auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);
       if (sdl_driver->Setup() == X_STATUS_SUCCESS) {
         input->AddDriver(std::move(sdl_driver));
+      }
+    }
+#endif
+
+#if REX_PLATFORM_PROSPERO
+    {
+      auto ps5_driver = prospero::CreateProsperoPadInputDriver();
+      if (ps5_driver && ps5_driver->Setup() == X_STATUS_SUCCESS) {
+        input->AddDriver(std::move(ps5_driver));
       }
     }
 #endif

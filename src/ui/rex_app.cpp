@@ -26,7 +26,11 @@
 #include <rex/ui/overlay/debug_overlay.h>
 #include <rex/ui/overlay/settings_overlay.h>
 #include <rex/audio/audio_system.h>
+#if REX_PLATFORM_PROSPERO
+#include <rex/audio/prospero/prospero_audio_system.h>
+#else
 #include <rex/audio/sdl/sdl_audio_system.h>
+#endif
 #include <rex/input/input_system.h>
 #include <rex/kernel/init.h>
 #include <rex/string/numeric.h>
@@ -142,8 +146,16 @@ bool ReXApp::SetupEnvironment() {
     metadata_dir = metadata_root_cvar;
   }
 
-  PathConfig path_config{game_dir,  user_dir,     update_dir,
-                         cache_dir, metadata_dir, exe_dir / (std::string(GetName()) + ".toml")};
+  std::filesystem::path default_config = exe_dir / (std::string(GetName()) + ".toml");
+#if REX_PLATFORM_PROSPERO
+  // Prefer a writable override in /data/<app>/<app>.toml over read-only /app0/<app>.toml.
+  std::error_code cfg_ec;
+  auto user_cfg = user_dir / (std::string(GetName()) + ".toml");
+  if (std::filesystem::exists(user_cfg, cfg_ec)) {
+    default_config = std::move(user_cfg);
+  }
+#endif
+  PathConfig path_config{game_dir, user_dir, update_dir, cache_dir, metadata_dir, default_config};
   OnConfigurePaths(path_config);
   game_data_root_ = path_config.game_data_root;
   user_data_root_ = path_config.user_data_root;
@@ -168,7 +180,11 @@ bool ReXApp::SetupEnvironment() {
                                         log_level_str, category_levels);
   if (log_file_cvar.empty()) {
     log_config.app_name = std::string(GetName());
+#if REX_PLATFORM_PROSPERO
+    log_config.log_dir = (user_dir / "logs").string();
+#else
     log_config.log_dir = (exe_dir / "logs").string();
+#endif
   }
 
   rex::InitLogging(log_config);
@@ -307,7 +323,11 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
 
 bool ReXApp::SetupPresentation() {
   config_.gpu_plugin = REXCVAR_GET(gpu_plugin);
+#if REX_PLATFORM_PROSPERO
+  config_.audio_factory = REX_AUDIO_BACKEND(rex::audio::prospero::ProsperoAudioSystem);
+#else
   config_.audio_factory = REX_AUDIO_BACKEND(rex::audio::sdl::SDLAudioSystem);
+#endif
   config_.input_factory = REX_INPUT_BACKEND(rex::input::CreateDefaultInputSystem);
   config_.kernel_init = rex::kernel::InitializeKernel;
 
@@ -508,7 +528,16 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
   // reclaims the rest.
   REXLOG_INFO("Title terminated; hard-exiting process.");
   rex::FlushLogging();
+#if REX_PLATFORM_PROSPERO
+  extern int sceSystemServiceLoadExec(const char* path, const char* const* argv);
+  extern int sceKernelUsleep(uint32_t microseconds);
+  (void)sceSystemServiceLoadExec("exit", nullptr);
+  for (;;) {
+    sceKernelUsleep(100000);
+  }
+#else
   std::_Exit(0);
+#endif
 }
 
 bool ReXApp::OnCloseRequested(ui::UIEvent& e) {

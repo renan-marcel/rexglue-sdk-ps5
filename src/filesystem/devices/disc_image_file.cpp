@@ -32,7 +32,7 @@ X_STATUS DiscImageFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   }
   size_t real_offset = entry_->data_offset() + byte_offset;
   size_t real_length = std::min(buffer.size(), entry_->data_size() - byte_offset);
-#if REX_PLATFORM_NX
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
   // N2: the NX disc image is a lazily-read region; fetch the bytes before touching them.
   if (!entry_->mmap()->Prefetch(real_offset, real_length)) {
     return X_STATUS_UNSUCCESSFUL;

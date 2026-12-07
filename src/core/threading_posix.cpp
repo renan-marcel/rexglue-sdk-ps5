@@ -9,9 +9,14 @@
 #include <rex/platform.h>
 #include <rex/thread.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX || REX_PLATFORM_PROSPERO,
+              "This file is POSIX-only");
 
 #include <signal.h>
+#if REX_PLATFORM_PROSPERO
+#include <ps5platform/kernel.h>
+#include <pthread_np.h>
+#endif
 #if REX_PLATFORM_NX
 #include <nn/os/os_Thread.h>
 #include <nn/nn_TimeSpan.h>
@@ -66,7 +71,9 @@ uint32_t NxKernelPriority() {
 
 #include <fcntl.h>
 #endif
+#if !REX_PLATFORM_PROSPERO
 #include <sys/syscall.h>
+#endif
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -151,7 +158,7 @@ enum class SignalType {
 };
 
 int GetSystemSignal(SignalType num) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || REX_PLATFORM_PROSPERO
   // macOS has no realtime signals (SIGRTMIN..SIGRTMAX); map the runtime's
   // signals onto the two user-defined signals.
   switch (num) {
@@ -171,7 +178,7 @@ int GetSystemSignal(SignalType num) {
 }
 
 SignalType GetSystemSignalType(int num) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || REX_PLATFORM_PROSPERO
   switch (num) {
     case SIGUSR1:
       return SignalType::kThreadSuspend;
@@ -217,6 +224,8 @@ uint32_t current_thread_system_id() {
 #elif REX_PLATFORM_NX
   // N2: Horizon has no gettid; the nn::os thread id is the system id.
   return static_cast<uint32_t>(nn::os::GetThreadId(nn::os::GetCurrentThread()));
+#elif REX_PLATFORM_PROSPERO
+  return static_cast<uint32_t>(pthread_getthreadid_np());
 #else
   return static_cast<uint32_t>(syscall(SYS_gettid));
 #endif
@@ -698,7 +707,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
       pthread_attr_destroy(&attr);
       return false;
     }
-    if (params.initial_priority != 0 && !REX_PLATFORM_NX) {  // N2: no SCHED_FIFO on Horizon
+    if (params.initial_priority != 0 && !REX_PLATFORM_NX && !REX_PLATFORM_PROSPERO) {  // N2: no SCHED_FIFO on Horizon / Prospero
       sched_param sched{};
       sched.sched_priority = params.initial_priority + 1;
       if (pthread_attr_setschedpolicy(&attr, SCHED_FIFO) != 0) {
@@ -761,6 +770,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
         std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
         rex::string::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
       }
+#elif REX_PLATFORM_PROSPERO
+      pthread_get_name_np(thread_, result.data(), result.size() - 1);
 #else
       if (pthread_getname_np(thread_, result.data(), result.size() - 1) != 0) {
         assert_always();
@@ -779,6 +790,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
       if (pthread_equal(thread_, pthread_self())) {
         pthread_setname_np(std::string(name).c_str());
       }
+#elif REX_PLATFORM_PROSPERO
+      pthread_set_name_np(thread_, std::string(name).c_str());
 #else
       pthread_setname_np(thread_, std::string(name).c_str());
 #endif
@@ -810,6 +823,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
 
 #if defined(__APPLE__)
   uint32_t system_id() const { return static_cast<uint32_t>(pthread_mach_thread_np(thread_)); }
+#elif REX_PLATFORM_PROSPERO
+  uint32_t system_id() const { return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(thread_)); }
 #else
   uint32_t system_id() const { return static_cast<uint32_t>(thread_); }
 #endif
@@ -824,6 +839,12 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return std::numeric_limits<uint64_t>::max();
     }
     return (uint64_t(1) << cpu_count) - 1;
+#elif REX_PLATFORM_PROSPERO
+    uint64_t mask = 0;
+    if (scePthreadGetaffinity(thread_, &mask) != 0) {
+      return 0x1FFFull;
+    }
+    return mask;
 #else
     cpu_set_t cpu_set;
 #if REX_PLATFORM_ANDROID
@@ -851,6 +872,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
     // macOS doesn't expose Linux-style pthread affinity masks; keep this a
     // no-op so higher layers can build and run.
     (void)mask;
+#elif REX_PLATFORM_PROSPERO
+    (void)scePthreadSetaffinity(thread_, mask);
 #else
     cpu_set_t cpu_set;
     CPU_ZERO(&cpu_set);
@@ -885,8 +908,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
 
   void set_priority(int new_priority) {
     WaitStarted();
-#if REX_PLATFORM_NX
-    (void)new_priority;  // N2: one priority for every host thread on Horizon (see ThreadStartRoutine)
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
+    (void)new_priority;  // N2: one priority for every host thread on Horizon / Prospero
     return;
 #endif
     sched_param param{};
@@ -924,8 +947,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return;
     }
 
-#if defined(__APPLE__) || REX_PLATFORM_NX
-    // macOS has no sigqueue/pthread_sigqueue; pthread_kill delivers the signal
+#if defined(__APPLE__) || REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
+    // macOS / NX / Prospero have no pthread_sigqueue; pthread_kill delivers the signal
     // without the sigval payload.
     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadUserCallback));
 #else
@@ -1458,7 +1481,7 @@ class PosixThread : public PosixConditionHandle<Thread> {
 thread_local PosixThread* current_thread_ = nullptr;
 
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
-#if !REX_PLATFORM_ANDROID && !REX_PLATFORM_NX
+#if !REX_PLATFORM_ANDROID && !REX_PLATFORM_NX && !REX_PLATFORM_PROSPERO
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
@@ -1588,6 +1611,8 @@ void Thread::Exit(int exit_code) {
 void set_current_thread_name(const std::string_view name) {
 #if defined(__APPLE__)
   pthread_setname_np(std::string(name).c_str());
+#elif REX_PLATFORM_PROSPERO
+  pthread_set_name_np(pthread_self(), std::string(name).c_str());
 #else
   pthread_setname_np(pthread_self(), std::string(name).c_str());
 #endif

@@ -40,6 +40,9 @@ class Surface {
 #if REX_PLATFORM_NX
     kTypeIndex_ViNN,  // N2: nn::vi layer (VK_NN_vi_surface)
 #endif
+#if REX_PLATFORM_PROSPERO
+    kTypeIndex_DisplayKHR,  // Prospero: VideoOut via VK_KHR_display
+#endif
   };
   using TypeFlags = uint32_t;
   enum : TypeFlags {
@@ -50,6 +53,9 @@ class Surface {
     kTypeFlag_CAMetalLayer = TypeFlags(1) << kTypeIndex_CAMetalLayer,
 #if REX_PLATFORM_NX
     kTypeFlag_ViNN = TypeFlags(1) << kTypeIndex_ViNN,
+#endif
+#if REX_PLATFORM_PROSPERO
+    kTypeFlag_DisplayKHR = TypeFlags(1) << kTypeIndex_DisplayKHR,
 #endif
   };
 

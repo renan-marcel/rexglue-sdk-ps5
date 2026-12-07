@@ -61,9 +61,9 @@ class MappedMemory {
     (void)length;
     return false;
   }
-#if REX_PLATFORM_NX
-  // N2 (Horizon): a read-only file mapping is a reserved region filled on demand (no fault
-  // resume on NX). Callers make [offset, offset+length) resident before dereferencing data().
+#if REX_PLATFORM_NX || REX_PLATFORM_PROSPERO
+  // N2 / Prospero: large read-only file mappings (e.g. 7 GiB ISOs) are reserved regions filled on
+  // demand in direct memory. Callers make [offset, offset+length) resident before touching data().
   virtual bool Prefetch(size_t offset, size_t length) {
     (void)offset;
     (void)length;

@@ -12,17 +12,25 @@
 #include <rex/platform.h>
 #include <rex/platform/console.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_NX || REX_PLATFORM_PROSPERO,
+              "This file is POSIX-only");
 
+#if !REX_PLATFORM_PROSPERO
 #include <unistd.h>
+#endif
 
 namespace rex::platform::console {
 
 bool is_tty(FILE* stream) {
+#if REX_PLATFORM_PROSPERO
+  (void)stream;
+  return false;
+#else
   if (!stream) {
     return false;
   }
   return ::isatty(::fileno(stream)) != 0;
+#endif
 }
 
 bool enable_ansi_escapes(FILE* stream) {
