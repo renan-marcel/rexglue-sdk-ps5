@@ -2,7 +2,7 @@
  * @file        gpu/xenos/custom_texture/file_io.h
  * @brief       Crash safe file writes and small image encoders for custom textures
  *
- * @copyright   Copyright (c) 2026 Renan Marcel Paulino Leite
+ * @copyright   Copyright (c) 2026 Recapix
  *              All rights reserved.
  *
  * @license     BSD 3-Clause License

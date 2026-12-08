@@ -5,7 +5,7 @@
  * Experimental. Works on files only: any editor or upscaler can produce the edited images, the
  * tool never calls one.
  *
- * @copyright   Copyright (c) 2026 Renan Marcel Paulino Leite
+ * @copyright   Copyright (c) 2026 Recapix
  *              All rights reserved.
  *
  * @license     BSD 3-Clause License

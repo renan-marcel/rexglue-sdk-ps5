@@ -2,7 +2,7 @@
  * @file        gpu/xenos/custom_texture/pack_builder.h
  * @brief       Offline conversion of edited or upscaled dumps into a replacement pack
  *
- * @copyright   Copyright (c) 2026 Renan Marcel Paulino Leite
+ * @copyright   Copyright (c) 2026 Recapix
  *              All rights reserved.
  *
  * @license     BSD 3-Clause License

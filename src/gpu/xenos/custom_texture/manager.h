@@ -5,7 +5,7 @@
  * Backend independent. A texture cache calls it when it loads the base level of a guest texture
  * and uploads the image it returns, or keeps the guest texture when it returns an error.
  *
- * @copyright   Copyright (c) 2026 Renan Marcel Paulino Leite
+ * @copyright   Copyright (c) 2026 Recapix
  *              All rights reserved.
  *
  * @license     BSD 3-Clause License

@@ -6,7 +6,7 @@
  * fit, BC7 uses mode 6 and BC6H mode 11 only. Higher quality packs can be produced by any
  * external encoder, the pack tool accepts already encoded DDS files and only validates them.
  *
- * @copyright   Copyright (c) 2026 Renan Marcel Paulino Leite
+ * @copyright   Copyright (c) 2026 Recapix
  *              All rights reserved.
  *
  * @license     BSD 3-Clause License
