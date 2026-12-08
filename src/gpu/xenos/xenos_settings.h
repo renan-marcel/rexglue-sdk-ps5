@@ -102,6 +102,32 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, direct_host_resolve, true,
               "Resolve from host render targets to shared memory when possible");
   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
+  REX_SETTING(bool, custom_textures_dump, false,
+              "Experimental. Dump the guest textures the title loads, once each, as DDS files "
+              "with a TOML manifest. Vulkan only",
+              kRequiresRestart);
+  REX_SETTING(std::string, custom_textures_dump_path, "custom_textures/dump",
+              "Folder of texture dumps, relative to the working folder unless absolute",
+              kRequiresRestart);
+  REX_SETTING(bool, custom_textures_dump_preview, true,
+              "Also write a PNG preview of each dump that can be decoded", kRequiresRestart);
+  REX_SETTING(i32, custom_textures_dump_max_count, 0,
+              "Most textures dumped per session, 0 for no limit", Range{0, 1000000},
+              kRequiresRestart);
+  REX_SETTING(bool, custom_textures_replace, false,
+              "Experimental. Sample textures from a replacement pack built by rex-texpack instead "
+              "of the guest textures they match. Vulkan only",
+              kRequiresRestart);
+  REX_SETTING(std::string, custom_textures_pack_path, "custom_textures/pack",
+              "Folder of the replacement pack holding pack.toml", kRequiresRestart);
+  REX_SETTING(i32, custom_textures_memory_limit, 512,
+              "GPU memory replacements may use (MB), further ones keep the guest texture",
+              Range{16, 16384}, kRequiresRestart);
+  REX_SETTING(i32, custom_textures_max_size, 4096,
+              "Largest replacement width or height, also capped by the device", Range{16, 16384},
+              kRequiresRestart);
+  REX_SETTING(bool, custom_textures_diagnostics, false,
+              "Log every custom texture event and periodic statistics");
 
  protected:
   XenosSettings() : SettingOwner("gpu.xenos") {}

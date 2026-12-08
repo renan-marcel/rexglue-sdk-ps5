@@ -12,7 +12,9 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
+#include <span>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -40,6 +42,14 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
   virtual void ClearCache();
   void SetSystemPageFlagsValidWithGPUDataWritten();
   void InvalidateAllPages();
+
+  /**
+   * Returns guest physical memory to read on the CPU, such as to identify custom textures, or an
+   * error when the range runs past physical memory.
+   */
+  Result<std::span<const std::byte>> GetGuestMemoryForRead(PhysicalRange range) const {
+    return physical_memory_.GetReadOnlyPhysicalSpan(range);
+  }
 
   using GlobalWatchCallback = void (*)(void* context, u32 address_first, u32 address_last,
                                        bool invalidated_by_gpu);

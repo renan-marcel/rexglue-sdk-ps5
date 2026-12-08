@@ -191,6 +191,15 @@ These settings exist while a Xenos driver is initialized, with any host API. Dec
 | `gpu.xenos.execute_unclipped_draw_vs_on_cpu_for_psi_render_backend` | `bool` | `true` |  | Run the vertex shader of an unclipped draw on the CPU when render targets use pixel shader interlock, which is the `rov` path on Direct3D 12 and the `fsi` path on Vulkan. |
 | `gpu.xenos.texture_cache_memory_limit_render_to_texture` | `i32` | `24` | requires restart | The texture cache memory limit for render to texture, in MB. 1 to 256. |
 | `gpu.xenos.texture_cache_memory_limit_soft` | `i32` | `384` | requires restart | The soft texture cache memory limit in MB. 64 to 4096. |
+| `gpu.xenos.custom_textures_dump` | `bool` | `false` | requires restart | Experimental. Dump the guest textures the title loads, once each. Vulkan only. See [Custom Textures](../devices/custom-textures.md). |
+| `gpu.xenos.custom_textures_dump_path` | `string` | `"custom_textures/dump"` | requires restart | Folder of texture dumps. |
+| `gpu.xenos.custom_textures_dump_preview` | `bool` | `true` | requires restart | Also write a PNG preview of each dump. |
+| `gpu.xenos.custom_textures_dump_max_count` | `i32` | `0` | requires restart | Most textures dumped per session, 0 for no limit. 0 to 1000000. |
+| `gpu.xenos.custom_textures_replace` | `bool` | `false` | requires restart | Experimental. Sample textures from a replacement pack instead of the guest textures they match. Vulkan only. |
+| `gpu.xenos.custom_textures_pack_path` | `string` | `"custom_textures/pack"` | requires restart | Folder of the replacement pack holding `pack.toml`. |
+| `gpu.xenos.custom_textures_memory_limit` | `i32` | `512` | requires restart | GPU memory replacements may use, in MB. 16 to 16384. |
+| `gpu.xenos.custom_textures_max_size` | `i32` | `4096` | requires restart | Largest replacement width or height, also capped by the device. 16 to 16384. |
+| `gpu.xenos.custom_textures_diagnostics` | `bool` | `false` |  | Log every custom texture event and periodic statistics. |
 | `gpu.xenos.texture_cache_memory_limit_hard` | `i32` | `768` | requires restart | The hard texture cache memory limit in MB. 128 to 8192. |
 | `gpu.xenos.texture_cache_memory_limit_soft_lifetime` | `i32` | `30` |  | How many seconds a texture may exceed the soft limit before it is removed. 1 to 3600. |
 | `gpu.xenos.pre_mask_resolve_l2_block` | `bool` | `true` |  | Mask scaled resolve L2 blocks to the write range before iterating. |

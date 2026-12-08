@@ -169,6 +169,34 @@ if (WIN32)
   target_link_libraries(rexgpu-xenos-base PUBLIC dxgi)
 endif ()
 
+# Custom texture dumps and replacement packs, shared by the Vulkan driver and rex-texpack. No GPU API
+# dependency, so the offline tool and the unit tests link it alone.
+add_library(
+  rexgpu-custom-texture STATIC
+  custom_texture/bc_codec.cpp
+  custom_texture/dds.cpp
+  custom_texture/dumper.cpp
+  custom_texture/file_io.cpp
+  custom_texture/formats.cpp
+  custom_texture/manager.cpp
+  custom_texture/manifest.cpp
+  custom_texture/mipgen.cpp
+  custom_texture/pack.cpp
+  custom_texture/pack_builder.cpp
+  custom_texture/texture_id.cpp
+)
+set_target_properties(
+  rexgpu-custom-texture PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                                   POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(rexgpu-custom-texture PRIVATE ${REXGLUE_ROOT}/src)
+target_include_directories(rexgpu-custom-texture SYSTEM PRIVATE ${REXGLUE_ROOT}/thirdparty/stb)
+target_link_libraries(
+  rexgpu-custom-texture
+  PUBLIC rexbase rexxenos
+  PRIVATE xxHash::xxhash tomlplusplus
+)
+
 rexgpu_xenos_library(
   rexgpu-xenos-null gpu-xenos-null "ReXGlue null Xenos GPU" null/null_xenos_provider.cpp
   null/null_xenos_graphics_driver.cpp null/null_command_processor.cpp
@@ -184,6 +212,7 @@ target_compile_definitions(rexgpu-xenos-vulkan PRIVATE REX_GPU_XENOS_STATIC)
 target_link_libraries(
   rexgpu-xenos-vulkan
   PRIVATE rexgpu-xenos-base
+          rexgpu-custom-texture
           rexgpu
           renderdoc
           xxHash::xxhash

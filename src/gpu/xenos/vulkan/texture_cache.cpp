@@ -13,10 +13,13 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <format>
+#include <span>
 #include <utility>
 
 #include <rex/assert.h>
 #include <rex/bit.h>
+#include <rex/chrono.h>
 #include <rex/logging/log_category.h>
 #include <rex/math.h>
 #include <rex/platform/perf.h>
@@ -431,6 +434,9 @@ VulkanTextureCache::~VulkanTextureCache() {
 
   // Destroy all textures before VMA, which allocated their memory.
   DestroyAllTextures(true);
+  // The device is idle here, and replacements release their budget into the manager.
+  ReleaseRetiredCustomResources(true);
+  custom_textures_.reset();
 
   if (vma_allocator_ != VK_NULL_HANDLE) {
     vmaDestroyAllocator(vma_allocator_);
@@ -439,6 +445,10 @@ VulkanTextureCache::~VulkanTextureCache() {
 
 void VulkanTextureCache::BeginSubmission(u64 new_submission_index) {
   TextureCache::BeginSubmission(new_submission_index);
+
+  if (!retired_custom_resources_.empty()) {
+    ReleaseRetiredCustomResources(false);
+  }
 
   if (!null_images_cleared_ && null_image_2d_array_cube_ != VK_NULL_HANDLE &&
       null_image_3d_ != VK_NULL_HANDLE) {
@@ -478,6 +488,9 @@ void VulkanTextureCache::BeginFrame() {
 }
 
 void VulkanTextureCache::EndFrame() {
+  if (custom_textures_) {
+    custom_textures_->LogStatsPeriodically(rex::Clock::QueryHostUptimeMillis());
+  }
   bool unsupported_header_written = false;
   for (u32 i = 0; i < 64; ++i) {
     u32 unsupported_features = unsupported_format_features_used_[i];
@@ -1138,6 +1151,18 @@ bool VulkanTextureCache::CommitScaledResolveMemory(u32 start_unscaled, u32 lengt
 bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
                                                                bool load_mips) {
   VulkanTexture& vulkan_texture = static_cast<VulkanTexture&>(texture);
+  if (!LoadGuestTextureDataFromResidentMemory(vulkan_texture, load_base, load_mips)) {
+    return false;
+  }
+  // The guest image is complete first, so any custom texture failure falls back to it.
+  if (custom_textures_ && load_base) {
+    ProcessCustomTexture(vulkan_texture);
+  }
+  return true;
+}
+
+bool VulkanTextureCache::LoadGuestTextureDataFromResidentMemory(VulkanTexture& vulkan_texture,
+                                                                bool load_base, bool load_mips) {
   TextureKey texture_key = vulkan_texture.GetKey();
 
   const HostFormatPair& host_format_pair = GetHostFormatPair(texture_key);
@@ -1728,12 +1753,39 @@ VulkanTextureCache::VulkanTexture::VulkanTexture(VulkanTextureCache& texture_cac
     : Texture(texture_cache, key, track_usage), image_(image), allocation_(allocation) {
   VmaAllocationInfo allocation_info;
   vmaGetAllocationInfo(texture_cache.vma_allocator_, allocation_, &allocation_info);
-  SetHostMemoryUsage(static_cast<u64>(allocation_info.size));
+  guest_image_memory_usage_ = static_cast<u64>(allocation_info.size);
+  SetHostMemoryUsage(guest_image_memory_usage_);
+}
+
+void VulkanTextureCache::VulkanTexture::SetReplacement(std::unique_ptr<Replacement> replacement) {
+  REX_ASSERT(!replacement_);
+  replacement_ = std::move(replacement);
+  u64 usage = guest_image_memory_usage_;
+  if (replacement_) {
+    const VulkanTextureCache& vulkan_texture_cache =
+        static_cast<const VulkanTextureCache&>(GetTextureCache());
+    VmaAllocationInfo allocation_info;
+    vmaGetAllocationInfo(vulkan_texture_cache.vma_allocator_, replacement_->allocation,
+                         &allocation_info);
+    usage += static_cast<u64>(allocation_info.size);
+  }
+  SetHostMemoryUsage(usage);
+}
+
+std::unique_ptr<VulkanTextureCache::VulkanTexture::Replacement>
+VulkanTextureCache::VulkanTexture::TakeReplacement() {
+  std::unique_ptr<Replacement> replacement = std::move(replacement_);
+  SetHostMemoryUsage(guest_image_memory_usage_);
+  return replacement;
 }
 
 VulkanTextureCache::VulkanTexture::~VulkanTexture() {
   const VulkanTextureCache& vulkan_texture_cache =
       static_cast<const VulkanTextureCache&>(GetTextureCache());
+  if (replacement_) {
+    // Textures are destroyed once the GPU no longer uses them, which covers the replacement.
+    vulkan_texture_cache.DestroyReplacement(*replacement_);
+  }
   const gpu::vulkan::VulkanDevice* const vulkan_device =
       vulkan_texture_cache.command_processor_.GetVulkanDevice();
   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
@@ -1782,9 +1834,20 @@ VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, u32 host_
 
   view_key.is_array = static_cast<u32>(is_array);
 
-  auto it = views_.find(view_key);
-  if (it != views_.end()) {
-    return it->second;
+  // Unsigned sampling reads the replacement when there is one, signed sampling the guest image.
+  VkImage view_image = GetImage();
+  if (replacement_ && !is_signed) {
+    view_image = replacement_->image;
+    format = replacement_->format;
+    auto replacement_it = replacement_->views.find(view_key.key);
+    if (replacement_it != replacement_->views.end()) {
+      return replacement_it->second;
+    }
+  } else {
+    auto it = views_.find(view_key);
+    if (it != views_.end()) {
+      return it->second;
+    }
   }
 
   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
@@ -1793,7 +1856,7 @@ VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, u32 host_
   view_create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
   view_create_info.pNext = nullptr;
   view_create_info.flags = 0;
-  view_create_info.image = GetImage();
+  view_create_info.image = view_image;
   view_create_info.format = format;
   view_create_info.components.r = GetComponentSwizzle(host_swizzle, 0);
   view_create_info.components.g = GetComponentSwizzle(host_swizzle, 1);
@@ -1823,7 +1886,11 @@ VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, u32 host_
                 "{} ({}signed) with swizzle 0x{:3X}",
                 static_cast<u32>(format), is_signed ? "" : "un", host_swizzle);
   }
-  views_.emplace(view_key, view);
+  if (view_image != GetImage()) {
+    replacement_->views.emplace(view_key.key, view);
+  } else {
+    views_.emplace(view_key, view);
+  }
   return view;
 }
 
@@ -2976,6 +3043,8 @@ bool VulkanTextureCache::Initialize() {
     max_anisotropy_ = xenos::AnisoFilter::kDisabled;
   }
 
+  InitializeCustomTextures();
+
   return true;
 }
 
@@ -3060,6 +3129,315 @@ xenos::ClampMode VulkanTextureCache::NormalizeClampMode(xenos::ClampMode clamp_m
                : xenos::ClampMode::kMirroredRepeat;
   }
   return clamp_mode;
+}
+
+
+namespace {
+
+VkFormat GetCustomTextureVkFormat(custom_texture::Format format) {
+  switch (format) {
+    case custom_texture::Format::kBC1:
+      return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+    case custom_texture::Format::kBC2:
+      return VK_FORMAT_BC2_UNORM_BLOCK;
+    case custom_texture::Format::kBC3:
+      return VK_FORMAT_BC3_UNORM_BLOCK;
+    case custom_texture::Format::kBC4:
+      return VK_FORMAT_BC4_UNORM_BLOCK;
+    case custom_texture::Format::kBC5:
+      return VK_FORMAT_BC5_UNORM_BLOCK;
+    case custom_texture::Format::kBC6H:
+      return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+    case custom_texture::Format::kBC7:
+      return VK_FORMAT_BC7_UNORM_BLOCK;
+    default:
+      return VK_FORMAT_UNDEFINED;
+  }
+}
+
+}  // namespace
+
+void VulkanTextureCache::InitializeCustomTextures() {
+  const XenosSettings& settings = GetXenosSettings();
+  custom_texture::ManagerConfig config;
+  config.dump_enabled = settings.custom_textures_dump.Get();
+  config.dump_directory = settings.custom_textures_dump_path.Get();
+  config.dump_preview = settings.custom_textures_dump_preview.Get();
+  config.dump_max_count = static_cast<u32>(std::max(settings.custom_textures_dump_max_count.Get(), 0));
+  config.replace_enabled = settings.custom_textures_replace.Get();
+  config.pack_directory = settings.custom_textures_pack_path.Get();
+  config.max_dimension = static_cast<u32>(settings.custom_textures_max_size.Get());
+  config.memory_budget_bytes = static_cast<u64>(settings.custom_textures_memory_limit.Get()) << 20;
+  config.diagnostics = settings.custom_textures_diagnostics.Get();
+  if (!config.dump_enabled && !config.replace_enabled) {
+    // Nothing changes on the texture load path.
+    return;
+  }
+
+  auto manager = std::make_unique<custom_texture::CustomTextureManager>(std::move(config));
+  manager->Initialize();
+  if (!manager->IsActive()) {
+    return;
+  }
+
+  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const gpu::vulkan::VulkanInstance::Functions& ifn =
+      vulkan_device->GetVulkanInstance()->GetFunctions();
+  const VkPhysicalDevice physical_device = vulkan_device->GetPhysicalDevice();
+  const gpu::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->GetProperties();
+  // Each format is queried on its own: BC1 to BC5 support says nothing about BC6H or BC7.
+  VkFormatFeatureFlags required_features =
+      VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+  if (device_properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
+    // Before Vulkan 1.1 transfer support is implied by any optimal tiling feature.
+    required_features |= VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+  }
+  custom_texture::FormatSupport support;
+  for (custom_texture::Format format :
+       {custom_texture::Format::kBC1, custom_texture::Format::kBC2, custom_texture::Format::kBC3,
+        custom_texture::Format::kBC4, custom_texture::Format::kBC5, custom_texture::Format::kBC6H,
+        custom_texture::Format::kBC7}) {
+    VkFormatProperties format_properties;
+    ifn.vkGetPhysicalDeviceFormatProperties(physical_device, GetCustomTextureVkFormat(format),
+                                            &format_properties);
+    support.Set(format,
+                (format_properties.optimalTilingFeatures & required_features) == required_features);
+  }
+  manager->SetDeviceCapabilities(
+      support, std::min(device_properties.maxImageDimension2D, device_properties.maxImageDimensionCube),
+      device_properties.maxImageArrayLayers);
+  custom_textures_ = std::move(manager);
+}
+
+void VulkanTextureCache::ProcessCustomTexture(VulkanTexture& texture) {
+  const TextureKey& key = texture.GetKey();
+  // Render to texture results, separate signed copies and 3D textures are never custom.
+  if (key.scaled_resolve || key.signed_separate || key.base_page == 0 ||
+      key.dimension == xenos::DataDimension::k3D || texture.IsForceLoad3DTiling()) {
+    return;
+  }
+  auto guest_data = GetSharedMemory().GetGuestMemoryForRead(
+      PhysicalRange{static_cast<u32>(key.base_page) << 12, texture.GetGuestBaseSize()});
+  if (!guest_data) {
+    return;
+  }
+  std::span<const u8> guest_bytes(reinterpret_cast<const u8*>(guest_data->data()),
+                                  guest_data->size());
+
+  custom_texture::GuestTextureDesc desc;
+  desc.format = static_cast<u32>(key.format);
+  desc.dimension = static_cast<u32>(key.dimension);
+  desc.width = key.GetWidth();
+  desc.height = key.GetHeight();
+  desc.depth_or_array_size = key.GetDepthOrArraySize();
+  desc.pitch = key.pitch;
+  desc.mip_max_level = key.mip_max_level;
+  desc.endianness = static_cast<u32>(key.endianness);
+  desc.tiled = key.tiled != 0;
+  desc.packed_mips = key.packed_mips != 0;
+  u64 id = custom_textures_->Identify(desc, guest_bytes);
+
+  const VulkanTexture::Replacement* current = texture.GetReplacement();
+  if (current && current->id == id) {
+    // The title rewrote the memory with the same content, the replacement still applies.
+    return;
+  }
+  if (current) {
+    // New content: the old replacement no longer represents the texture.
+    RetireReplacement(texture.TakeReplacement());
+  }
+
+  custom_textures_->Dump(desc, guest_bytes, id);
+
+  if (!custom_textures_->IsReplaceActive()) {
+    return;
+  }
+  auto image = custom_textures_->AcquireReplacement(desc, id);
+  if (!image) {
+    // Not in the pack, or rejected and logged by the manager: the guest texture stays.
+    return;
+  }
+  u64 reserved_bytes = image->GetExpectedDataSize();
+  std::string error;
+  if (!UploadReplacement(texture, id, *image, reserved_bytes, error)) {
+    custom_textures_->ReportUploadFailure(id, reserved_bytes, error);
+    return;
+  }
+  custom_textures_->ReportApplied(id);
+}
+
+bool VulkanTextureCache::UploadReplacement(VulkanTexture& texture, u64 id,
+                                           const custom_texture::DdsImage& image,
+                                           u64 reserved_bytes, std::string& error_out) {
+  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const gpu::vulkan::VulkanInstance::Functions& ifn =
+      vulkan_device->GetVulkanInstance()->GetFunctions();
+  const VkPhysicalDevice physical_device = vulkan_device->GetPhysicalDevice();
+
+  VkFormat format = GetCustomTextureVkFormat(image.format);
+  if (format == VK_FORMAT_UNDEFINED) {
+    error_out = std::format("{} is not a pack format", custom_texture::GetFormatName(image.format));
+    return false;
+  }
+  VkImageCreateInfo image_create_info = {};
+  image_create_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  image_create_info.flags = image.is_cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+  image_create_info.imageType = VK_IMAGE_TYPE_2D;
+  image_create_info.format = format;
+  image_create_info.extent = {image.width, image.height, 1};
+  image_create_info.mipLevels = image.mip_count;
+  image_create_info.arrayLayers = image.array_size;
+  image_create_info.samples = VK_SAMPLE_COUNT_1_BIT;
+  image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  image_create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+  VkImageFormatProperties image_format_properties;
+  if (ifn.vkGetPhysicalDeviceImageFormatProperties(
+          physical_device, format, image_create_info.imageType, image_create_info.tiling,
+          image_create_info.usage, image_create_info.flags,
+          &image_format_properties) != VK_SUCCESS) {
+    error_out = std::format("the device does not support {} images of this kind",
+                            custom_texture::GetFormatName(image.format));
+    return false;
+  }
+  if (image.width > image_format_properties.maxExtent.width ||
+      image.height > image_format_properties.maxExtent.height ||
+      image.mip_count > image_format_properties.maxMipLevels ||
+      image.array_size > image_format_properties.maxArrayLayers ||
+      reserved_bytes > image_format_properties.maxResourceSize) {
+    error_out = std::format("{}x{} with {} levels and {} layers exceeds the device limits",
+                            image.width, image.height, image.mip_count, image.array_size);
+    return false;
+  }
+
+  VmaAllocationCreateInfo image_allocation_create_info = {};
+  image_allocation_create_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+  VkImage vk_image;
+  VmaAllocation image_allocation;
+  if (vmaCreateImage(vma_allocator_, &image_create_info, &image_allocation_create_info, &vk_image,
+                     &image_allocation, nullptr) != VK_SUCCESS) {
+    error_out = "image allocation failed";
+    return false;
+  }
+
+  VkBufferCreateInfo buffer_create_info = {};
+  buffer_create_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  buffer_create_info.size = image.data.size();
+  buffer_create_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  buffer_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  VmaAllocationCreateInfo buffer_allocation_create_info = {};
+  buffer_allocation_create_info.usage = VMA_MEMORY_USAGE_AUTO;
+  buffer_allocation_create_info.flags =
+      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+  VmaAllocationInfo staging_allocation_info = {};
+  VkResult staging_result =
+      vmaCreateBuffer(vma_allocator_, &buffer_create_info, &buffer_allocation_create_info,
+                      &staging_buffer, &staging_allocation, &staging_allocation_info);
+  if (staging_result != VK_SUCCESS || !staging_allocation_info.pMappedData) {
+    if (staging_result == VK_SUCCESS) {
+      vmaDestroyBuffer(vma_allocator_, staging_buffer, staging_allocation);
+    }
+    vmaDestroyImage(vma_allocator_, vk_image, image_allocation);
+    error_out = "staging buffer allocation failed";
+    return false;
+  }
+  std::memcpy(staging_allocation_info.pMappedData, image.data.data(), image.data.size());
+  vmaFlushAllocation(vma_allocator_, staging_allocation, 0, VK_WHOLE_SIZE);
+
+  command_processor_.PushImageMemoryBarrier(
+      vk_image, gpu::vulkan::objects::BuildSubresourceRange(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+      VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  command_processor_.SubmitBarriers(true);
+  u32 region_count = image.array_size * image.mip_count;
+  DeferredCommandBuffer& command_buffer = command_processor_.GetDeferredCommandBuffer();
+  VkBufferImageCopy* copy_regions = command_buffer.CmdVkCopyBufferToImageEmplace(
+      staging_buffer, vk_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region_count);
+  for (u32 layer = 0; layer < image.array_size; ++layer) {
+    for (u32 mip = 0; mip < image.mip_count; ++mip) {
+      VkBufferImageCopy& region = copy_regions[layer * image.mip_count + mip];
+      region.bufferOffset = image.GetSubresourceOffset(layer, mip);
+      region.bufferRowLength = 0;
+      region.bufferImageHeight = 0;
+      region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      region.imageSubresource.mipLevel = mip;
+      region.imageSubresource.baseArrayLayer = layer;
+      region.imageSubresource.layerCount = 1;
+      region.imageOffset = {0, 0, 0};
+      region.imageExtent = {std::max(image.width >> mip, UINT32_C(1)),
+                            std::max(image.height >> mip, UINT32_C(1)), 1};
+    }
+  }
+  command_processor_.PushImageMemoryBarrier(
+      vk_image, gpu::vulkan::objects::BuildSubresourceRange(), VK_PIPELINE_STAGE_TRANSFER_BIT,
+      guest_shader_pipeline_stages_, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+  // The staging buffer lives until the submission recording the copy completes.
+  RetiredCustomResources staging;
+  staging.submission = command_processor_.GetCurrentSubmission();
+  staging.staging_buffer = staging_buffer;
+  staging.staging_allocation = staging_allocation;
+  retired_custom_resources_.push_back(std::move(staging));
+
+  auto replacement = std::make_unique<VulkanTexture::Replacement>();
+  replacement->image = vk_image;
+  replacement->allocation = image_allocation;
+  replacement->format = format;
+  replacement->id = id;
+  replacement->reserved_bytes = reserved_bytes;
+  texture.SetReplacement(std::move(replacement));
+  return true;
+}
+
+void VulkanTextureCache::RetireReplacement(
+    std::unique_ptr<VulkanTexture::Replacement> replacement) {
+  if (!replacement) {
+    return;
+  }
+  RetiredCustomResources retired;
+  retired.submission = command_processor_.GetCurrentSubmission();
+  retired.replacement = std::move(replacement);
+  retired_custom_resources_.push_back(std::move(retired));
+}
+
+void VulkanTextureCache::DestroyReplacement(VulkanTexture::Replacement& replacement) const {
+  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+  const VkDevice device = vulkan_device->GetDevice();
+  for (const auto& view_pair : replacement.views) {
+    dfn.vkDestroyImageView(device, view_pair.second, nullptr);
+  }
+  replacement.views.clear();
+  if (replacement.image != VK_NULL_HANDLE) {
+    vmaDestroyImage(vma_allocator_, replacement.image, replacement.allocation);
+    replacement.image = VK_NULL_HANDLE;
+    replacement.allocation = VK_NULL_HANDLE;
+  }
+  if (custom_textures_) {
+    custom_textures_->ReleaseReplacement(replacement.reserved_bytes);
+  }
+}
+
+void VulkanTextureCache::ReleaseRetiredCustomResources(bool all) {
+  u64 completed_submission = command_processor_.GetCompletedSubmission();
+  while (!retired_custom_resources_.empty()) {
+    RetiredCustomResources& retired = retired_custom_resources_.front();
+    if (!all && retired.submission > completed_submission) {
+      break;
+    }
+    if (retired.replacement) {
+      DestroyReplacement(*retired.replacement);
+    }
+    if (retired.staging_buffer != VK_NULL_HANDLE) {
+      vmaDestroyBuffer(vma_allocator_, retired.staging_buffer, retired.staging_allocation);
+    }
+    retired_custom_resources_.pop_front();
+  }
 }
 
 }  // namespace rex::gpu::vulkan

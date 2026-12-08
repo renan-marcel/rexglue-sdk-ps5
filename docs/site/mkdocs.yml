@@ -92,6 +92,7 @@ nav:
       - Folders and Storage: filesystem/folders-and-storage.md
   - Devices:
       - Graphics: devices/graphics.md
+      - Custom Textures: devices/custom-textures.md
       - Driver Context: devices/driver-context.md
       - Audio: devices/audio.md
       - Input: devices/input.md
