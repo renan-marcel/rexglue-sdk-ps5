@@ -30,6 +30,7 @@ add_executable(
   gpu/packet_header_test.cpp
   gpu/texture_info_test.cpp
   gpu/texture_layout_test.cpp
+  gpu/custom_texture_test.cpp
   gpu/primitive_processor_simd_test.cpp
   gpu/xenos_provider_test.cpp
   gpu/imgui_overlay_test.cpp
@@ -314,6 +315,7 @@ target_include_directories(unit_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third
 target_link_libraries(
   unit_tests
   PRIVATE rexgpu-xenos-base
+          rexgpu-custom-texture
           rexppc
           excrypt
           mspack
