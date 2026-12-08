@@ -96,6 +96,37 @@ if(REXGLUE_USE_D3D12)
         ${REXGPU_XENOS_D3D12_SOURCES})
 endif()
 
+# Custom texture dumps and replacement packs (experimental, backported from the ReXGlue main
+# branch). No GPU API dependency, so rex-texpack and the unit tests link it alone. Off at runtime
+# unless the custom_textures_* settings turn it on.
+add_library(rexgpu-custom-texture STATIC
+    custom_texture/bc_codec.cpp
+    custom_texture/dds.cpp
+    custom_texture/dumper.cpp
+    custom_texture/file_io.cpp
+    custom_texture/formats.cpp
+    custom_texture/manager.cpp
+    custom_texture/manifest.cpp
+    custom_texture/mipgen.cpp
+    custom_texture/pack.cpp
+    custom_texture/pack_builder.cpp
+    custom_texture/texture_id.cpp
+    custom_texture/xenos_compat.cpp
+)
+set_target_properties(rexgpu-custom-texture PROPERTIES
+    EXPORT_NAME gpu-custom-texture
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+    POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(rexgpu-custom-texture PRIVATE $<BUILD_INTERFACE:${REXGLUE_ROOT}/src>)
+target_include_directories(rexgpu-custom-texture SYSTEM PRIVATE
+    $<BUILD_INTERFACE:${REXGLUE_ROOT}/thirdparty/stb>)
+target_link_libraries(rexgpu-custom-texture
+    PUBLIC rexruntime
+    PRIVATE xxHash::xxhash tomlplusplus
+)
+
 if(REXGLUE_PROSPERO)
     add_library(rexgpu-xenos STATIC ${REXGPU_XENOS_SOURCES})
 else()
@@ -112,6 +143,7 @@ set_target_properties(rexgpu-xenos PROPERTIES
 target_include_directories(rexgpu-xenos PRIVATE
     ${REXGLUE_ROOT}/thirdparty/renderdoc
     ${REXGLUE_ROOT}  # For thirdparty/dxbc/DXBCChecksum.h include
+    ${REXGLUE_ROOT}/src  # For graphics/custom_texture/*.h
 )
 
 target_compile_options(rexgpu-xenos PRIVATE -Wno-unused-variable)
@@ -139,6 +171,7 @@ endif()
 # and relinking them would duplicate global state.
 target_link_libraries(rexgpu-xenos PRIVATE
     rexruntime
+    rexgpu-custom-texture
     xxHash::xxhash
 )
 

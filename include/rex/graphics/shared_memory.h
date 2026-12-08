@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -33,6 +34,10 @@ class SharedMemory {
   virtual void ClearCache();
   void SetSystemPageBlocksValidWithGpuDataWritten();
   void InvalidateAllPages();
+
+  // Guest physical memory to read on the CPU, such as to identify custom
+  // textures. Empty when the range runs past the physical memory.
+  std::span<const uint8_t> GetGuestMemoryForRead(uint32_t start, uint32_t length) const;
 
   typedef void (*GlobalWatchCallback)(const std::unique_lock<std::recursive_mutex>& global_lock,
                                       void* context, uint32_t address_first, uint32_t address_last,
