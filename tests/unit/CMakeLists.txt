@@ -19,22 +19,29 @@ add_executable(unit_tests
     codegen/codegen_writer_test.cpp
     codegen/output_partition_test.cpp
     codegen/output_stamp_test.cpp
+    graphics/custom_texture_test.cpp
 )
 
 target_sources(unit_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/rexglue/ui/ui.cpp
     ${PROJECT_SOURCE_DIR}/src/rexglue/ui/progress.cpp
+    # The custom texture cvars, so the tests see their real defaults. The GPU plugin that
+    # normally defines them is not linked into the tests.
+    ${PROJECT_SOURCE_DIR}/src/graphics/flags.cpp
 )
 
 target_include_directories(unit_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/thirdparty/renderdoc  # renderdoc_app.h, for src/graphics/flags.cpp
 )
 
 target_link_libraries(unit_tests PRIVATE
     rexcodegen
     rexruntime
+    rexgpu-custom-texture
+    xxHash::xxhash
     Catch2::Catch2WithMain
 )
 

@@ -89,6 +89,14 @@ void SharedMemory::ShutdownCommon() {
   num_system_page_flags_ = 0;
 }
 
+std::span<const uint8_t> SharedMemory::GetGuestMemoryForRead(uint32_t start,
+                                                             uint32_t length) const {
+  if (start >= kBufferSize || length > kBufferSize - start) {
+    return {};
+  }
+  return {memory_.TranslatePhysical<const uint8_t*>(start), length};
+}
+
 void SharedMemory::InvalidateAllPages() {
   auto global_lock = global_critical_region_.Acquire();
 

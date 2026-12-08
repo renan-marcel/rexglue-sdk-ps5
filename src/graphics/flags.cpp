@@ -33,6 +33,41 @@ REXCVAR_DEFINE_BOOL(gpu_debug_markers, false, "GPU",
                     "like PIX and RenderDoc. Automatically enabled when "
                     "RenderDoc is detected.");
 
+// Custom textures (experimental, Vulkan only). Off by default: with dumping and replacing off the
+// texture cache runs no custom texture code. Every setting but the diagnostics applies at the next
+// start. Relative paths are relative to the working folder; on PS5 the title config sets them
+// under /data, as /app0 is read-only.
+REXCVAR_DEFINE_BOOL(custom_textures_dump, false, "GPU",
+                    "Dump the textures the title loads (experimental)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_STRING(custom_textures_dump_path, "custom_textures/dump", "GPU",
+                      "Folder for texture dumps, relative to the working folder unless absolute")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(custom_textures_dump_preview, true, "GPU",
+                    "Also write a PNG preview of each dump the SDK can decode")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(custom_textures_dump_max_count, 0, "GPU",
+                     "Most textures dumped in one session, 0 for no limit")
+    .range(0, 1000000)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(custom_textures_replace, false, "GPU",
+                    "Load the texture pack and use its replacements (experimental)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_STRING(custom_textures_pack_path, "custom_textures/pack", "GPU",
+                      "Folder that holds pack.toml")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(custom_textures_memory_limit, 512, "GPU",
+                     "GPU memory replacements may use, in MB")
+    .range(16, 16384)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_INT32(custom_textures_max_size, 4096, "GPU",
+                     "Largest replacement width or height, in texels")
+    .range(16, 16384)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(custom_textures_diagnostics, false, "GPU",
+                    "Log every texture dump, replacement and fallback, and statistics every 10 s")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
 bool IsGpuDebugMarkersEnabled() {
   static bool cached = false;
   static bool result = false;

@@ -13,6 +13,17 @@
 
 #include <rex/cvar.h>
 
+// Custom textures (experimental, Vulkan only)
+REXCVAR_DECLARE(bool, custom_textures_dump);
+REXCVAR_DECLARE(std::string, custom_textures_dump_path);
+REXCVAR_DECLARE(bool, custom_textures_dump_preview);
+REXCVAR_DECLARE(int32_t, custom_textures_dump_max_count);
+REXCVAR_DECLARE(bool, custom_textures_replace);
+REXCVAR_DECLARE(std::string, custom_textures_pack_path);
+REXCVAR_DECLARE(int32_t, custom_textures_memory_limit);
+REXCVAR_DECLARE(int32_t, custom_textures_max_size);
+REXCVAR_DECLARE(bool, custom_textures_diagnostics);
+
 // GPU Core
 REXCVAR_DECLARE(bool, vsync);
 REXCVAR_DECLARE(bool, clear_memory_page_state);

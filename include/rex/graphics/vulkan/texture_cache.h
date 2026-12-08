@@ -11,7 +11,9 @@
  */
 
 #include <array>
+#include <deque>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -21,6 +23,11 @@
 #include <rex/graphics/vulkan/shared_memory.h>
 #include <rex/hash.h>
 #include <rex/ui/vulkan/mem_alloc.h>
+
+namespace rex::graphics::custom_texture {
+class CustomTextureManager;
+struct DdsImage;
+}  // namespace rex::graphics::custom_texture
 
 namespace rex::graphics::vulkan {
 
@@ -195,6 +202,19 @@ class VulkanTextureCache final : public TextureCache {
       kSwapSampled,
     };
 
+    // Custom texture from a replacement pack (experimental), sampled instead of
+    // the guest image by unsigned views. The guest image stays loaded, for
+    // signed views and as the fallback. In the shader read only layout once its
+    // upload is recorded.
+    struct Replacement {
+      VkImage image = VK_NULL_HANDLE;
+      VmaAllocation allocation = VK_NULL_HANDLE;
+      VkFormat format = VK_FORMAT_UNDEFINED;
+      uint64_t id = 0;
+      uint64_t reserved_bytes = 0;  // Counted in the custom texture memory budget.
+      std::unordered_map<uint32_t, VkImageView> views;  // By ViewKey value.
+    };
+
     // Takes ownership of the image and its memory.
     explicit VulkanTexture(VulkanTextureCache& texture_cache, const TextureKey& key, VkImage image,
                            VmaAllocation allocation, bool track_usage = true);
@@ -211,6 +231,13 @@ class VulkanTextureCache final : public TextureCache {
 
     VkImageView GetView(bool is_signed, uint32_t host_swizzle, bool is_array = true);
     VkImageView GetOrCreate3DAs2DImageView(bool is_signed, uint32_t host_swizzle);
+
+    const Replacement* GetReplacement() const { return replacement_.get(); }
+    // Attaches a replacement and counts its memory as the texture's.
+    void SetReplacement(std::unique_ptr<Replacement> replacement);
+    // Detaches the replacement, the caller destroys it once the GPU no longer
+    // uses it.
+    std::unique_ptr<Replacement> TakeReplacement();
 
    private:
     union ViewKey {
@@ -269,6 +296,17 @@ class VulkanTextureCache final : public TextureCache {
     std::unique_ptr<VulkanTexture> texture_3d_as_2d_;
     VkImageView image_view_3d_as_2d_unsigned_ = VK_NULL_HANDLE;
     VkImageView image_view_3d_as_2d_signed_ = VK_NULL_HANDLE;
+
+    uint64_t guest_image_memory_usage_ = 0;
+    std::unique_ptr<Replacement> replacement_;
+  };
+
+  // Custom texture resources to destroy once the GPU completes a submission.
+  struct RetiredCustomResources {
+    uint64_t submission = 0;
+    std::unique_ptr<VulkanTexture::Replacement> replacement;
+    VkBuffer staging_buffer = VK_NULL_HANDLE;
+    VmaAllocation staging_allocation = VK_NULL_HANDLE;
   };
 
   struct VulkanTextureBinding {
@@ -326,6 +364,24 @@ class VulkanTextureCache final : public TextureCache {
                                   VkAccessFlags& access_mask_out, bool write) const;
 
   xenos::ClampMode NormalizeClampMode(xenos::ClampMode clamp_mode) const;
+
+  // The guest data load of LoadTextureDataFromResidentMemoryImpl, which then
+  // applies custom textures.
+  bool LoadGuestTextureDataFromResidentMemory(VulkanTexture& texture, bool load_base,
+                                              bool load_mips);
+  // Creates the custom texture manager from the cvars and queries the BC
+  // formats. Leaves custom_textures_ null when the feature is off.
+  void InitializeCustomTextures();
+  // Identifies a texture whose base level loaded, dumps it, and attaches or
+  // detaches its replacement. Any failure keeps the guest texture.
+  void ProcessCustomTexture(VulkanTexture& texture);
+  bool UploadReplacement(VulkanTexture& texture, uint64_t id,
+                         const custom_texture::DdsImage& image, uint64_t reserved_bytes,
+                         std::string& error_out);
+  void RetireReplacement(std::unique_ptr<VulkanTexture::Replacement> replacement);
+  void DestroyReplacement(VulkanTexture::Replacement& replacement) const;
+  // Destroys retired resources whose submission completed, or all of them.
+  void ReleaseRetiredCustomResources(bool all);
 
   VulkanCommandProcessor& command_processor_;
   VkPipelineStageFlags guest_shader_pipeline_stages_;
@@ -389,6 +445,14 @@ class VulkanTextureCache final : public TextureCache {
   std::vector<uint64_t> scaled_resolve_sparse_allocated_;
   bool scaled_resolve_last_usage_write_ = false;
   std::pair<uint64_t, uint64_t> scaled_resolve_last_written_range_{0, 0};
+
+  // Custom textures (experimental). Null unless dumping or a replacement pack
+  // is enabled, so with the feature off no custom texture code runs.
+  std::unique_ptr<custom_texture::CustomTextureManager> custom_textures_;
+  std::deque<RetiredCustomResources> retired_custom_resources_;
+  // Loaded only while custom textures are on, so a driver without it is not
+  // affected otherwise.
+  PFN_vkGetPhysicalDeviceImageFormatProperties custom_texture_image_format_properties_ = nullptr;
 };
 
 }  // namespace rex::graphics::vulkan
