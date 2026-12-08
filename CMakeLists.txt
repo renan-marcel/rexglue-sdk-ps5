@@ -45,6 +45,9 @@ endif ()
 set(CMAKE_FOLDER "sdk")
 
 option(REXGLUE_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(REXGLUE_BUILD_TEXPACK "Build rex-texpack, the experimental custom texture pack tool"
+       ${PROJECT_IS_TOP_LEVEL}
+)
 option(REXGLUE_BUILD_PPC_TESTS "Build PPC instruction tests" OFF)
 option(REXGLUE_ENABLE_SANITIZERS "Enable UndefinedBehaviorSanitizer" OFF)
 option(REXGLUE_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
@@ -316,6 +319,9 @@ add_subdirectory(src/xbdm)
 add_subdirectory(src/app)
 add_subdirectory(src/codegen)
 add_subdirectory(src/rexglue)
+if (REXGLUE_BUILD_TEXPACK)
+  add_subdirectory(src/texpack)
+endif ()
 rexglue_group_object_libraries()
 include(cmake/rexglue_sdk.cmake)
 
