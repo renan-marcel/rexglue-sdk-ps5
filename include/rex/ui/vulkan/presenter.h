@@ -445,6 +445,15 @@ class VulkanPresenter final : public Presenter {
   void DestroyTemporalUpscalerContext();
 #endif
 
+  // Frame generation (2x blend). Creates the pipeline and the two images on first use.
+  bool EnsureFrameBlendResources();
+  void DestroyFrameBlendResources();
+  // Records, into the command buffer of the submission, the blend of the history and the current
+  // guest output (when there is a history of the same size: `blended` then tells so, and the
+  // blend is in frame_blend_output_), and the copy of the current guest output into the history.
+  bool RecordFrameBlend(VkCommandBuffer command_buffer, uint64_t submission_index,
+                        GuestOutputImage& current, bool& blended);
+
   const VulkanDevice* vulkan_device_;
   const UISamplers* ui_samplers_;
 
@@ -470,6 +479,32 @@ class VulkanPresenter final : public Presenter {
   uint64_t guest_output_image_next_version_ = 0;
   std::array<GuestOutputImageInstance, kGuestOutputMailboxSize> guest_output_images_;
   VulkanSubmissionTracker guest_output_image_refresher_submission_tracker_;
+
+  // Frame generation (2x blend, see RecordFrameBlend). The history is a copy of the last game
+  // frame consumed; the output is the blend of the history and the frame consumed next. A new
+  // game frame is shown as that blend, and the frame itself on the present after.
+  VkDescriptorSetLayout frame_blend_descriptor_set_layout_ = VK_NULL_HANDLE;
+  VkPipelineLayout frame_blend_pipeline_layout_ = VK_NULL_HANDLE;
+  VkDescriptorPool frame_blend_descriptor_pool_ = VK_NULL_HANDLE;
+  VkDescriptorSet frame_blend_descriptor_set_ = VK_NULL_HANDLE;
+  VkShaderModule frame_blend_vs_ = VK_NULL_HANDLE;
+  VkShaderModule frame_blend_fs_ = VK_NULL_HANDLE;
+  VkShaderModule frame_copy_fs_ = VK_NULL_HANDLE;
+  // The blend (into the output) and the copy of the current frame (into the history), with the
+  // framebuffers of the two images.
+  VkPipeline frame_blend_pipeline_ = VK_NULL_HANDLE;
+  VkPipeline frame_copy_pipeline_ = VK_NULL_HANDLE;
+  std::shared_ptr<GuestOutputImage> frame_blend_history_;
+  std::shared_ptr<GuestOutputImage> frame_blend_output_;
+  VkFramebuffer frame_blend_output_framebuffer_ = VK_NULL_HANDLE;
+  VkFramebuffer frame_blend_history_framebuffer_ = VK_NULL_HANDLE;
+  // Whether the history holds the last game frame consumed (false after a gap, a size change or
+  // with frame generation off: the next new frame is then shown without a blend).
+  bool frame_blend_history_valid_ = false;
+  // Mailbox index of the last game frame consumed (UINT32_MAX: none yet).
+  uint32_t frame_blend_last_mailbox_index_ = UINT32_MAX;
+  // Last submission that read or wrote the history or the output (the next one waits for it).
+  uint64_t frame_blend_last_submission_ = 0;
 
   // UI submission tracker with the submission index that can be given to UI
   // drawers (accessible from the UI thread only, at any time).

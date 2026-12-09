@@ -125,6 +125,9 @@ namespace shaders {
 #include "../shaders/vulkan_spirv/guest_output_ffx_fsr_rcas_ps.h"
 #endif
 #include "../shaders/vulkan_spirv/guest_output_triangle_strip_rect_vs.h"
+#include "../shaders/vulkan_spirv/frame_blend_vs.h"
+#include "../shaders/vulkan_spirv/frame_blend_ps.h"
+#include "../shaders/vulkan_spirv/frame_copy_ps.h"
 }  // namespace shaders
 
 VulkanPresenter::PaintContext::Submission::~Submission() {
@@ -242,6 +245,7 @@ VulkanPresenter::~VulkanPresenter() {
                                guest_output_paint_pipeline.intermediate_pipeline);
   }
 
+  DestroyFrameBlendResources();
   util::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
                              guest_output_intermediate_render_pass_);
   for (VkShaderModule& shader_module : guest_output_paint_fs_) {
@@ -1781,8 +1785,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   GuestOutputProperties guest_output_properties;
   GuestOutputPaintConfig guest_output_paint_config;
   std::shared_ptr<GuestOutputImage> guest_output_image;
+  uint32_t guest_output_mailbox_index = UINT32_MAX;
   {
-    uint32_t guest_output_mailbox_index;
     std::unique_lock<std::mutex> guest_output_consumer_lock(ConsumeGuestOutput(
         guest_output_mailbox_index, &guest_output_properties, &guest_output_paint_config));
     if (guest_output_mailbox_index != UINT32_MAX) {
@@ -1793,6 +1797,25 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     // the consumer critical section now as everything here either will be using
     // the new reference or is exclusively owned by main target painting (and
     // multiple threads can't paint the main target at the same time).
+  }
+
+  // Frame generation (2x blend): a game frame new since the last present is shown as the blend of
+  // it and the one before (when there is one), and the frame itself on the present after, which
+  // takes the normal path below from the consumed image. Every new frame is copied into the
+  // history for the next blend.
+  if (guest_output_image && guest_output_paint_config.GetFrameBlend()) {
+    if (guest_output_mailbox_index != frame_blend_last_mailbox_index_) {
+      frame_blend_last_mailbox_index_ = guest_output_mailbox_index;
+      bool blended = false;
+      if (RecordFrameBlend(draw_command_buffer, current_paint_submission_index,
+                           *guest_output_image, blended) &&
+          blended) {
+        guest_output_image = frame_blend_output_;
+      }
+    }
+  } else {
+    frame_blend_history_valid_ = false;
+    frame_blend_last_mailbox_index_ = UINT32_MAX;
   }
 
   if (guest_output_image) {
@@ -2809,6 +2832,353 @@ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffec
     return VK_NULL_HANDLE;
   }
   return pipeline;
+}
+
+bool VulkanPresenter::EnsureFrameBlendResources() {
+  if (frame_blend_pipeline_ != VK_NULL_HANDLE) {
+    return true;
+  }
+  if (guest_output_intermediate_render_pass_ == VK_NULL_HANDLE) {
+    return false;
+  }
+
+  const VulkanDevice::Functions& dfn = vulkan_device_->functions();
+  const VkDevice device = vulkan_device_->device();
+
+  VkShaderModuleCreateInfo shader_module_create_info;
+  shader_module_create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+  shader_module_create_info.pNext = nullptr;
+  shader_module_create_info.flags = 0;
+  shader_module_create_info.codeSize = sizeof(shaders::frame_blend_vs);
+  shader_module_create_info.pCode = shaders::frame_blend_vs;
+  if (dfn.vkCreateShaderModule(device, &shader_module_create_info, nullptr, &frame_blend_vs_) !=
+      VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend vertex shader module");
+    DestroyFrameBlendResources();
+    return false;
+  }
+  shader_module_create_info.codeSize = sizeof(shaders::frame_blend_ps);
+  shader_module_create_info.pCode = shaders::frame_blend_ps;
+  if (dfn.vkCreateShaderModule(device, &shader_module_create_info, nullptr, &frame_blend_fs_) !=
+      VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend fragment shader module");
+    DestroyFrameBlendResources();
+    return false;
+  }
+  shader_module_create_info.codeSize = sizeof(shaders::frame_copy_ps);
+  shader_module_create_info.pCode = shaders::frame_copy_ps;
+  if (dfn.vkCreateShaderModule(device, &shader_module_create_info, nullptr, &frame_copy_fs_) !=
+      VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to create the frame copy fragment shader module");
+    DestroyFrameBlendResources();
+    return false;
+  }
+
+  // Two sampled images (the history and the current frame) and the linear clamp sampler, as an
+  // immutable one, as the guest output painting does.
+  const VkSampler sampler_linear_clamp =
+      ui_samplers_->samplers()[UISamplers::kSamplerIndexLinearClampToEdge];
+  VkDescriptorSetLayoutBinding bindings[3];
+  for (uint32_t i = 0; i < 2; ++i) {
+    bindings[i].binding = i;
+    bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    bindings[i].descriptorCount = 1;
+    bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[i].pImmutableSamplers = nullptr;
+  }
+  bindings[2].binding = 2;
+  bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+  bindings[2].descriptorCount = 1;
+  bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  bindings[2].pImmutableSamplers = &sampler_linear_clamp;
+  VkDescriptorSetLayoutCreateInfo descriptor_set_layout_create_info;
+  descriptor_set_layout_create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  descriptor_set_layout_create_info.pNext = nullptr;
+  descriptor_set_layout_create_info.flags = 0;
+  descriptor_set_layout_create_info.bindingCount = uint32_t(rex::countof(bindings));
+  descriptor_set_layout_create_info.pBindings = bindings;
+  if (dfn.vkCreateDescriptorSetLayout(device, &descriptor_set_layout_create_info, nullptr,
+                                      &frame_blend_descriptor_set_layout_) != VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend descriptor set layout");
+    DestroyFrameBlendResources();
+    return false;
+  }
+
+  VkPipelineLayoutCreateInfo pipeline_layout_create_info;
+  pipeline_layout_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  pipeline_layout_create_info.pNext = nullptr;
+  pipeline_layout_create_info.flags = 0;
+  pipeline_layout_create_info.setLayoutCount = 1;
+  pipeline_layout_create_info.pSetLayouts = &frame_blend_descriptor_set_layout_;
+  pipeline_layout_create_info.pushConstantRangeCount = 0;
+  pipeline_layout_create_info.pPushConstantRanges = nullptr;
+  if (dfn.vkCreatePipelineLayout(device, &pipeline_layout_create_info, nullptr,
+                                 &frame_blend_pipeline_layout_) != VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend pipeline layout");
+    DestroyFrameBlendResources();
+    return false;
+  }
+
+  // One set, updated for every blend (the history and the current frame change).
+  VkDescriptorPoolSize pool_size;
+  pool_size.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  pool_size.descriptorCount = 2;
+  VkDescriptorPoolCreateInfo descriptor_pool_create_info;
+  descriptor_pool_create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+  descriptor_pool_create_info.pNext = nullptr;
+  descriptor_pool_create_info.flags = 0;
+  descriptor_pool_create_info.maxSets = 1;
+  descriptor_pool_create_info.poolSizeCount = 1;
+  descriptor_pool_create_info.pPoolSizes = &pool_size;
+  if (dfn.vkCreateDescriptorPool(device, &descriptor_pool_create_info, nullptr,
+                                 &frame_blend_descriptor_pool_) != VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend descriptor pool");
+    DestroyFrameBlendResources();
+    return false;
+  }
+  VkDescriptorSetAllocateInfo descriptor_set_allocate_info;
+  descriptor_set_allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+  descriptor_set_allocate_info.pNext = nullptr;
+  descriptor_set_allocate_info.descriptorPool = frame_blend_descriptor_pool_;
+  descriptor_set_allocate_info.descriptorSetCount = 1;
+  descriptor_set_allocate_info.pSetLayouts = &frame_blend_descriptor_set_layout_;
+  if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info,
+                                   &frame_blend_descriptor_set_) != VK_SUCCESS) {
+    REXLOG_ERROR("VulkanPresenter: Failed to allocate the frame blend descriptor set");
+    DestroyFrameBlendResources();
+    return false;
+  }
+
+  // Both pipelines draw a full-screen triangle strip into the intermediate render pass (its format
+  // and dependencies), without vertex input, push constants or blending. Only the fragment shader
+  // differs: the blend, or the copy of the current frame.
+  VkPipelineVertexInputStateCreateInfo vertex_input_state = {};
+  vertex_input_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+  VkPipelineInputAssemblyStateCreateInfo input_assembly_state = {};
+  input_assembly_state.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+  input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  VkPipelineViewportStateCreateInfo viewport_state = {};
+  viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+  viewport_state.viewportCount = 1;
+  viewport_state.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo rasterization_state = {};
+  rasterization_state.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+  rasterization_state.polygonMode = VK_POLYGON_MODE_FILL;
+  rasterization_state.cullMode = VK_CULL_MODE_NONE;
+  rasterization_state.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  rasterization_state.lineWidth = 1.0f;
+  VkPipelineMultisampleStateCreateInfo multisample_state = {};
+  multisample_state.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+  multisample_state.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineColorBlendAttachmentState color_blend_attachment_state = {};
+  color_blend_attachment_state.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
+                                                VK_COLOR_COMPONENT_G_BIT |
+                                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  VkPipelineColorBlendStateCreateInfo color_blend_state = {};
+  color_blend_state.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+  color_blend_state.attachmentCount = 1;
+  color_blend_state.pAttachments = &color_blend_attachment_state;
+  static const VkDynamicState kFrameBlendDynamicStates[] = {
+      VK_DYNAMIC_STATE_VIEWPORT,
+      VK_DYNAMIC_STATE_SCISSOR,
+  };
+  VkPipelineDynamicStateCreateInfo dynamic_state = {};
+  dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+  dynamic_state.dynamicStateCount = uint32_t(rex::countof(kFrameBlendDynamicStates));
+  dynamic_state.pDynamicStates = kFrameBlendDynamicStates;
+
+  auto create_pipeline = [&](VkShaderModule fragment_module, VkPipeline& pipeline) -> bool {
+    VkPipelineShaderStageCreateInfo stages[2] = {};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = frame_blend_vs_;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragment_module;
+    stages[1].pName = "main";
+
+    VkGraphicsPipelineCreateInfo pipeline_create_info;
+    pipeline_create_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipeline_create_info.pNext = nullptr;
+    pipeline_create_info.flags = 0;
+    pipeline_create_info.stageCount = uint32_t(rex::countof(stages));
+    pipeline_create_info.pStages = stages;
+    pipeline_create_info.pVertexInputState = &vertex_input_state;
+    pipeline_create_info.pInputAssemblyState = &input_assembly_state;
+    pipeline_create_info.pTessellationState = nullptr;
+    pipeline_create_info.pViewportState = &viewport_state;
+    pipeline_create_info.pRasterizationState = &rasterization_state;
+    pipeline_create_info.pMultisampleState = &multisample_state;
+    pipeline_create_info.pDepthStencilState = nullptr;
+    pipeline_create_info.pColorBlendState = &color_blend_state;
+    pipeline_create_info.pDynamicState = &dynamic_state;
+    pipeline_create_info.layout = frame_blend_pipeline_layout_;
+    pipeline_create_info.renderPass = guest_output_intermediate_render_pass_;
+    pipeline_create_info.subpass = 0;
+    pipeline_create_info.basePipelineHandle = VK_NULL_HANDLE;
+    pipeline_create_info.basePipelineIndex = -1;
+    if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr,
+                                      &pipeline) != VK_SUCCESS) {
+      REXLOG_ERROR("VulkanPresenter: Failed to create a frame blend pipeline");
+      return false;
+    }
+    return true;
+  };
+  if (!create_pipeline(frame_blend_fs_, frame_blend_pipeline_) ||
+      !create_pipeline(frame_copy_fs_, frame_copy_pipeline_)) {
+    DestroyFrameBlendResources();
+    return false;
+  }
+  return true;
+}
+
+void VulkanPresenter::DestroyFrameBlendResources() {
+  const VulkanDevice::Functions& dfn = vulkan_device_->functions();
+  const VkDevice device = vulkan_device_->device();
+  util::DestroyAndNullHandle(dfn.vkDestroyFramebuffer, device, frame_blend_output_framebuffer_);
+  util::DestroyAndNullHandle(dfn.vkDestroyFramebuffer, device, frame_blend_history_framebuffer_);
+  util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, frame_blend_pipeline_);
+  util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device, frame_copy_pipeline_);
+  // Destroying the pool frees its set.
+  util::DestroyAndNullHandle(dfn.vkDestroyDescriptorPool, device, frame_blend_descriptor_pool_);
+  frame_blend_descriptor_set_ = VK_NULL_HANDLE;
+  util::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout, device, frame_blend_pipeline_layout_);
+  util::DestroyAndNullHandle(dfn.vkDestroyDescriptorSetLayout, device,
+                             frame_blend_descriptor_set_layout_);
+  util::DestroyAndNullHandle(dfn.vkDestroyShaderModule, device, frame_copy_fs_);
+  util::DestroyAndNullHandle(dfn.vkDestroyShaderModule, device, frame_blend_fs_);
+  util::DestroyAndNullHandle(dfn.vkDestroyShaderModule, device, frame_blend_vs_);
+  frame_blend_output_.reset();
+  frame_blend_history_.reset();
+  frame_blend_history_valid_ = false;
+}
+
+bool VulkanPresenter::RecordFrameBlend(VkCommandBuffer command_buffer, uint64_t submission_index,
+                                       GuestOutputImage& current, bool& blended) {
+  blended = false;
+  if (!EnsureFrameBlendResources()) {
+    frame_blend_history_valid_ = false;
+    return false;
+  }
+  const VulkanDevice::Functions& dfn = vulkan_device_->functions();
+  const VkDevice device = vulkan_device_->device();
+  const VkExtent2D extent = current.extent();
+
+  // Nothing may still read or write the history, the output or the descriptor set: the previous
+  // blend's submission must have completed.
+  if (frame_blend_last_submission_) {
+    paint_context_.submission_tracker.AwaitSubmissionCompletion(frame_blend_last_submission_);
+  }
+
+  // Images of the current size (a size change drops the history).
+  if (!frame_blend_history_ || frame_blend_history_->extent().width != extent.width ||
+      frame_blend_history_->extent().height != extent.height) {
+    util::DestroyAndNullHandle(dfn.vkDestroyFramebuffer, device, frame_blend_output_framebuffer_);
+    util::DestroyAndNullHandle(dfn.vkDestroyFramebuffer, device, frame_blend_history_framebuffer_);
+    frame_blend_output_.reset();
+    frame_blend_history_.reset();
+    frame_blend_history_valid_ = false;
+    frame_blend_history_ = std::shared_ptr<GuestOutputImage>(
+        GuestOutputImage::Create(vulkan_device_, extent.width, extent.height));
+    frame_blend_output_ = std::shared_ptr<GuestOutputImage>(
+        GuestOutputImage::Create(vulkan_device_, extent.width, extent.height));
+    if (!frame_blend_history_ || !frame_blend_output_) {
+      frame_blend_output_.reset();
+      frame_blend_history_.reset();
+      frame_blend_history_valid_ = false;
+      return false;
+    }
+    auto create_framebuffer = [&](GuestOutputImage& image, VkFramebuffer& framebuffer) -> bool {
+      VkImageView framebuffer_attachment = image.view();
+      VkFramebufferCreateInfo framebuffer_create_info;
+      framebuffer_create_info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+      framebuffer_create_info.pNext = nullptr;
+      framebuffer_create_info.flags = 0;
+      framebuffer_create_info.renderPass = guest_output_intermediate_render_pass_;
+      framebuffer_create_info.attachmentCount = 1;
+      framebuffer_create_info.pAttachments = &framebuffer_attachment;
+      framebuffer_create_info.width = extent.width;
+      framebuffer_create_info.height = extent.height;
+      framebuffer_create_info.layers = 1;
+      return dfn.vkCreateFramebuffer(device, &framebuffer_create_info, nullptr, &framebuffer) ==
+             VK_SUCCESS;
+    };
+    if (!create_framebuffer(*frame_blend_output_, frame_blend_output_framebuffer_) ||
+        !create_framebuffer(*frame_blend_history_, frame_blend_history_framebuffer_)) {
+      REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend framebuffers");
+      DestroyFrameBlendResources();
+      return false;
+    }
+  }
+
+  // Both passes sample the history (binding 0) and the current frame (binding 1); the copy pass
+  // ignores the first one, the blend uses both.
+  VkDescriptorImageInfo image_infos[2];
+  image_infos[0].sampler = VK_NULL_HANDLE;
+  image_infos[0].imageView = frame_blend_history_->view();
+  image_infos[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  image_infos[1].sampler = VK_NULL_HANDLE;
+  image_infos[1].imageView = current.view();
+  image_infos[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  VkWriteDescriptorSet descriptor_writes[2];
+  for (uint32_t i = 0; i < 2; ++i) {
+    descriptor_writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    descriptor_writes[i].pNext = nullptr;
+    descriptor_writes[i].dstSet = frame_blend_descriptor_set_;
+    descriptor_writes[i].dstBinding = i;
+    descriptor_writes[i].dstArrayElement = 0;
+    descriptor_writes[i].descriptorCount = 1;
+    descriptor_writes[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    descriptor_writes[i].pImageInfo = &image_infos[i];
+    descriptor_writes[i].pBufferInfo = nullptr;
+    descriptor_writes[i].pTexelBufferView = nullptr;
+  }
+  dfn.vkUpdateDescriptorSets(device, uint32_t(rex::countof(descriptor_writes)), descriptor_writes,
+                             0, nullptr);
+
+  // One pass per image. The blend (into the output) reads the old history, so it comes first; the
+  // copy of the current frame into the history follows. The render pass dependencies order the
+  // history's reads before its writes, and the output's writes before the painting's reads.
+  auto record_pass = [&](VkFramebuffer framebuffer, VkPipeline pipeline) {
+    VkRenderPassBeginInfo render_pass_begin_info;
+    render_pass_begin_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    render_pass_begin_info.pNext = nullptr;
+    render_pass_begin_info.renderPass = guest_output_intermediate_render_pass_;
+    render_pass_begin_info.framebuffer = framebuffer;
+    render_pass_begin_info.renderArea.offset = {0, 0};
+    render_pass_begin_info.renderArea.extent = extent;
+    render_pass_begin_info.clearValueCount = 0;
+    render_pass_begin_info.pClearValues = nullptr;
+    dfn.vkCmdBeginRenderPass(command_buffer, &render_pass_begin_info, VK_SUBPASS_CONTENTS_INLINE);
+    dfn.vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    VkViewport viewport;
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = float(extent.width);
+    viewport.height = float(extent.height);
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+    dfn.vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+    VkRect2D scissor;
+    scissor.offset = {0, 0};
+    scissor.extent = extent;
+    dfn.vkCmdSetScissor(command_buffer, 0, 1, &scissor);
+    dfn.vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                frame_blend_pipeline_layout_, 0, 1, &frame_blend_descriptor_set_,
+                                0, nullptr);
+    dfn.vkCmdDraw(command_buffer, 4, 1, 0, 0);
+    dfn.vkCmdEndRenderPass(command_buffer);
+  };
+  if (frame_blend_history_valid_) {
+    record_pass(frame_blend_output_framebuffer_, frame_blend_pipeline_);
+    blended = true;
+  }
+  record_pass(frame_blend_history_framebuffer_, frame_copy_pipeline_);
+
+  frame_blend_history_valid_ = true;
+  frame_blend_last_submission_ = submission_index;
+  return true;
 }
 
 }  // namespace vulkan

@@ -81,6 +81,11 @@ REXCVAR_DEFINE_BOOL(present_dither, false, "UI/Presenter",
                     "Enable output dithering in the final present pass")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
+// Live: read with every guest output paint configuration (Vulkan presenter only).
+REXCVAR_DEFINE_BOOL(present_frame_generation, false, "UI/Presenter",
+                    "Show the blend of consecutive game frames before each new one (2x frame "
+                    "generation, Vulkan only; adds one frame of latency)");
+
 REXCVAR_DEFINE_BOOL(present_allow_overscan_cutoff, false, "UI/Presenter",
                     "Allow overscan cutoff based on safe area settings")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
@@ -269,6 +274,7 @@ GuestOutputPaintConfig BuildGuestOutputPaintConfigFromCVar() {
   config.SetFsrQualityMode(ParsePresentFsrQualityMode(REXCVAR_GET(present_fsr_quality_mode)));
 #endif
   config.SetDither(REXCVAR_GET(present_dither));
+  config.SetFrameBlend(REXCVAR_GET(present_frame_generation));
   return config;
 }
 

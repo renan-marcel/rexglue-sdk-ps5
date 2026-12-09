@@ -134,6 +134,10 @@ if(REXGLUE_FIDELITYFX_SOURCE_DIR AND EXISTS "${REXGLUE_FIDELITYFX_SOURCE_DIR}/sd
         "${REXGLUE_FIDELITYFX_SOURCE_DIR}/ffx-api/include"
     )
     target_compile_definitions(rexui PRIVATE REX_HAS_FIDELITYFX_SDK=1)
+elseif(REXGLUE_PRESENT_FSR_SHADERS)
+    # CAS and FSR 1 (EASU + RCAS) only run the precompiled SPIR-V in vulkan_spirv/, which needs no
+    # FidelityFX headers. The ffx-api upscaler stays off (REX_HAS_FIDELITYFX_RUNTIME is not set).
+    target_compile_definitions(rexui PRIVATE REX_HAS_FIDELITYFX_SDK=1)
 endif()
 
 set(REXUI_HAS_FIDELITYFX_RUNTIME OFF)
