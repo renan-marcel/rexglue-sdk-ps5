@@ -359,6 +359,9 @@ class REX_KERNEL_API BaseHeap {
    * @return True when the host protection was updated.
    */
   bool SyncHostPageAccess(u32 start_page_number, u32 end_page_number);
+  // Backs the host pages under a commit when guest pages are smaller than host pages
+  // (rex::memory::EnsureCommitted). SyncHostPageAccess then grants their access.
+  bool EnsureHostBacking(u32 start_page_number, u32 end_page_number);
 
   /**
    * Takes the memory watch lock for operations that reconcile host page access.

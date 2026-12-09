@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -34,6 +35,12 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
  public:
   static constexpr u32 kBufferSizeLog2 = 29;
   static constexpr u32 kBufferSize = 1 << kBufferSizeLog2;
+
+  /**
+   * Guest physical memory to read on the CPU, such as to identify custom textures. Empty when the
+   * range runs past the physical memory.
+   */
+  std::span<const uint8_t> GetGuestMemoryForRead(u32 start, u32 length);
 
   virtual ~SharedMemory();
   /** Implementations call it from their ClearCache. */

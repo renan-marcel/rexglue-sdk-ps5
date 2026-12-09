@@ -24,6 +24,18 @@
 
 namespace rex::gpu {
 
+std::span<const uint8_t> SharedMemory::GetGuestMemoryForRead(u32 start, u32 length) {
+  if (start >= kBufferSize || length > kBufferSize - start) {
+    return {};
+  }
+  Result<std::span<const std::byte>> span =
+      physical_memory_.GetReadOnlyPhysicalSpan(PhysicalRange{start, length});
+  if (!span) {
+    return {};
+  }
+  return {reinterpret_cast<const uint8_t*>(span->data()), span->size()};
+}
+
 SharedMemory::SharedMemory(IPhysicalMemory& memory, IPhysicalWriteWatch& watch)
     : physical_memory_(memory), write_watch_(watch) {
   page_size_log2_ = rex::log2_ceil(static_cast<u32>(rex::memory::GetPageSize()));

@@ -27,6 +27,11 @@
 #elif defined(__gnu_linux__)
 #define REX_PLATFORM_GNU_LINUX 1
 #define REX_PLATFORM_LINUX 1
+// The PS5 (Prospero) clang defines __unix__ and __ELF__ but neither __gnu_linux__ nor __linux__,
+// so it is matched on its own compiler flag. It is not Linux: REX_PLATFORM_LINUX stays 0.
+#elif defined(__PROSPERO__)
+#define REX_PLATFORM_PROSPERO 1
+#define REX_PLATFORM_PS5 1
 #else
 #error Unsupported target OS.
 #endif
@@ -49,6 +54,12 @@
 #endif
 #ifndef REX_PLATFORM_LINUX
 #define REX_PLATFORM_LINUX 0
+#endif
+#ifndef REX_PLATFORM_PROSPERO
+#define REX_PLATFORM_PROSPERO 0
+#endif
+#ifndef REX_PLATFORM_PS5
+#define REX_PLATFORM_PS5 0
 #endif
 
 #if defined(__GNUC__) && !defined(__clang__)

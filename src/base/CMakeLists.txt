@@ -74,8 +74,9 @@ rex_target_pch(rexbase)
 
 rexglue_add_version_resource(rexbase DESCRIPTION "ReXGlue base")
 
-if (APPLE)
-  # Apple's libc++ hides std::jthread behind this flag, and rex::platform::Spawn returns it.
+if (APPLE OR REXGLUE_PROSPERO)
+  # Apple's libc++ and the PS5 SDK's libc++ 18 hide std::jthread and std::stop_token behind this
+  # flag. rex::platform::Spawn returns a jthread from a header, so consumers need the flag too.
   target_compile_options(rexbase PUBLIC -fexperimental-library)
 endif ()
 
@@ -105,8 +106,9 @@ if (WIN32)
             utf8_win.cpp
   )
   target_compile_definitions(rexbase PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
-elseif (UNIX)
-  # Linux and macOS share the POSIX sources.
+elseif (UNIX OR REXGLUE_PROSPERO)
+  # Linux, macOS and the PS5 share the POSIX sources. The PS5 (Prospero) toolchain is Generic, so
+  # it is listed explicitly. Fiber, mapped memory, memory and UTF-8 have PS5 versions below.
   target_sources(
     rexbase
     PRIVATE clock_posix.cpp
@@ -114,11 +116,8 @@ elseif (UNIX)
             dynlib_posix.cpp
             crash_posix.cpp
             exception_handler_posix.cpp
-            fiber_posix.cpp
             instance_lock_posix.cpp
             log_sink_posix.cpp
-            mapped_memory_posix.cpp
-            memory_posix.cpp
             platform/console_posix.cpp
             platform/env_posix.cpp
             platform/file_posix.cpp
@@ -127,8 +126,17 @@ elseif (UNIX)
             socket_posix.cpp
             system_posix.cpp
             threading_posix.cpp
-            utf8_posix.cpp
   )
+  if (REXGLUE_PROSPERO)
+    target_sources(
+      rexbase PRIVATE fiber_prospero.cpp mapped_memory_prospero.cpp memory_prospero.cpp
+                      utf8_prospero.cpp
+    )
+  else ()
+    target_sources(
+      rexbase PRIVATE fiber_posix.cpp mapped_memory_posix.cpp memory_posix.cpp utf8_posix.cpp
+    )
+  endif ()
   if (APPLE)
     target_sources(rexbase PRIVATE platform/locale_mac.cpp)
     target_link_libraries(rexbase PRIVATE "-framework CoreFoundation")
@@ -178,6 +186,11 @@ target_link_libraries(
 
 if (WIN32)
   target_link_libraries(rexbase PRIVATE winmm ws2_32)
+elseif (REXGLUE_PROSPERO)
+  # The PS5 libc has no iconv: Shift-JIS conversion is unavailable there (see utf8_prospero.cpp).
+  # libps5platform provides the kernel memory calls (ps5_vrange_*, ps5_shm_*) and the affinity
+  # wrappers used by the PS5 memory and threading code.
+  target_link_libraries(rexbase PUBLIC -lps5platform)
 else ()
   find_package(Iconv REQUIRED)
   target_link_libraries(rexbase PUBLIC Iconv::Iconv)

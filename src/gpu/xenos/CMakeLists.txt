@@ -80,6 +80,7 @@ set(REXGPU_XENOS_HOST_VULKAN_SOURCES
     host/vulkan/single_layout_descriptor_set_pool.cpp
     host/vulkan/ui_sampler.cpp
     host/vulkan/vulkan_device.cpp
+    host/vulkan/vulkan_display_surface.cpp
     host/vulkan/vulkan_immediate_drawer.cpp
     host/vulkan/vulkan_instance.cpp
     host/vulkan/vulkan_mem_alloc.cpp
@@ -195,6 +196,7 @@ target_link_libraries(
           OGLCompiler
           rex-vma
           rex-vulkan-headers
+          rexgpu-custom-texture
 )
 
 if (REXGLUE_GPU_D3D12)

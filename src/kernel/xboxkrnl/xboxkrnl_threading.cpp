@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/atomic_ref.h>
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -1362,12 +1363,12 @@ void KeInitializeInterrupt_entry(GuestPtrT<X_KINTERRUPT> interrupt, u32 service_
 }
 
 u32 KeConnectInterrupt_entry(GuestPtrT<X_KINTERRUPT> interrupt) {
-  std::atomic_ref<u8> state(interrupt->mode_connected);
+  ::rex::atomic_ref<u8> state(interrupt->mode_connected);
   return (state.fetch_or(kInterruptConnected) & kInterruptConnected) ? 0 : 1;
 }
 
 u32 KeDisconnectInterrupt_entry(GuestPtrT<X_KINTERRUPT> interrupt) {
-  std::atomic_ref<u8> state(interrupt->mode_connected);
+  ::rex::atomic_ref<u8> state(interrupt->mode_connected);
   return (state.fetch_and(static_cast<u8>(~kInterruptConnected)) & kInterruptConnected) ? 1 : 0;
 }
 
@@ -1526,7 +1527,7 @@ namespace {
 
 bool SListCompareExchange(GuestPtrT<X_SLIST_HEADER> plist_ptr, const X_SLIST_HEADER& expected,
                           const X_SLIST_HEADER& desired) {
-  std::atomic_ref<u64> header(*reinterpret_cast<u64*>(plist_ptr.GetHostPtr()));
+  ::rex::atomic_ref<u64> header(*reinterpret_cast<u64*>(plist_ptr.GetHostPtr()));
   u64 compare = std::bit_cast<u64>(expected);
   return header.compare_exchange_strong(compare, std::bit_cast<u64>(desired));
 }

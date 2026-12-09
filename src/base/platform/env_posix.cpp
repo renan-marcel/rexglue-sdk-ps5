@@ -1,7 +1,7 @@
 #include <rex/platform.h>
 #include <rex/platform/process.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO, "This file is POSIX-only");
 
 #include <cstdlib>
 #include <string>
@@ -37,6 +37,11 @@ bool UnsetEnvironmentValue(std::string_view name) {
 
 std::vector<std::pair<std::string, std::string>> EnumerateEnvironment() {
   std::vector<std::pair<std::string, std::string>> out;
+#if REX_PLATFORM_PROSPERO
+  // The PS5 libc does not export environ, so the environment cannot be listed. Lookups by name
+  // still work through getenv.
+  return out;
+#else
   for (char** p = environ; p && *p; ++p) {
     std::string_view entry(*p);
     auto eq = entry.find('=');
@@ -46,6 +51,7 @@ std::vector<std::pair<std::string, std::string>> EnumerateEnvironment() {
     out.emplace_back(std::string(entry.substr(0, eq)), std::string(entry.substr(eq + 1)));
   }
   return out;
+#endif
 }
 
 }  // namespace rex::platform

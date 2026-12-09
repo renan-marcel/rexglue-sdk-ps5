@@ -78,6 +78,28 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, clear_memory_page_state, true,
               "Refresh the page valid state from GPU written memory at frame end. Turning it off "
               "lowers CPU cost but may break memory coherency");
+
+  // Custom textures (experimental, Vulkan only). Off by default, so no custom texture code runs.
+  REX_SETTING(bool, custom_textures_dump, false,
+              "Dump the textures the title loads (experimental)", kRequiresRestart);
+  REX_SETTING(std::string, custom_textures_dump_path, "custom_textures/dump",
+              "Folder for texture dumps, relative to the working folder unless absolute",
+              kRequiresRestart);
+  REX_SETTING(bool, custom_textures_dump_preview, true,
+              "Also write a PNG preview of each dump the SDK can decode", kRequiresRestart);
+  REX_SETTING(i32, custom_textures_dump_max_count, 0,
+              "Most textures dumped in one session, 0 for no limit", Range{0, 1000000},
+              kRequiresRestart);
+  REX_SETTING(bool, custom_textures_replace, false,
+              "Load the texture pack and use its replacements (experimental)", kRequiresRestart);
+  REX_SETTING(std::string, custom_textures_pack_path, "custom_textures/pack",
+              "Folder that holds pack.toml", kRequiresRestart);
+  REX_SETTING(i32, custom_textures_memory_limit, 512, "GPU memory replacements may use, in MB",
+              Range{16, 16384}, kRequiresRestart);
+  REX_SETTING(i32, custom_textures_max_size, 4096, "Largest replacement width or height, in texels",
+              Range{16, 16384}, kRequiresRestart);
+  REX_SETTING(bool, custom_textures_diagnostics, false,
+              "Log every texture dump, replacement and fallback, and statistics every 10 s");
   REX_SETTING(bool, occlusion_query_enable, true, "Enable host occlusion query handling");
   REX_SETTING(bool, readback_resolve_half_pixel_offset, false,
               "When draw resolution scaling is active, sample from the center of each scaled block "

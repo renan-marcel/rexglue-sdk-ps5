@@ -33,7 +33,14 @@ endforeach ()
 rex_target_pch(rexhid-objects)
 rexglue_add_version_resource(rexhid DESCRIPTION "ReXGlue input")
 
-add_subdirectory(sdl3)
-if (WIN32)
+# SDL and XInput inputs are not used on Prospero, which reads the DualSense through its own driver.
+if (NOT REXGLUE_PROSPERO)
+  add_subdirectory(sdl3)
+endif ()
+if (WIN32 AND NOT REXGLUE_PROSPERO)
   add_subdirectory(xinput)
+endif ()
+
+if (REXGLUE_PROSPERO)
+  add_subdirectory(prospero)
 endif ()

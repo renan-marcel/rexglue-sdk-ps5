@@ -18,6 +18,8 @@ Surface::TypeIndex NativeSurface::GetType() const {
       return kTypeIndexXCBWindow;
     case NativeWindow::Type::kCocoa:
       return kTypeIndexCAMetalLayer;
+    case NativeWindow::Type::kDisplayKHR:
+      return kTypeIndexDisplayKHR;
     default:
       return kTypeIndexWin32HWND;
   }

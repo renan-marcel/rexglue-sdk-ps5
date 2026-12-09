@@ -14,7 +14,7 @@
 #include <rex/platform/thread.h>
 #include <rex/platform/sync.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO, "This file is POSIX-only");
 
 #include <signal.h>
 
@@ -48,7 +48,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <cstdio>
 
 #include <mach/mach.h>
-#else
+#elif !REX_PLATFORM_PROSPERO
 #include <sys/eventfd.h>
 #endif
 #include <sys/socket.h>
@@ -67,6 +67,15 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include "base/signal_context.h"
 
 #include <sched.h>
+
+#if REX_PLATFORM_PROSPERO
+#include <algorithm>
+#include <cstring>
+
+#include <pthread_np.h>
+
+#include <ps5platform/libc.h>
+#endif
 
 #if REX_PLATFORM_ANDROID
 #include <dlfcn.h>
@@ -247,6 +256,8 @@ void WidenProcessAffinity() {}
 u32 GetCallerSystemThreadID() {
 #if defined(__APPLE__)
   return static_cast<u32>(pthread_mach_thread_np(pthread_self()));
+#elif REX_PLATFORM_PROSPERO
+  return static_cast<u32>(pthread_getthreadid_np());
 #else
   return static_cast<u32>(syscall(SYS_gettid));
 #endif
@@ -814,7 +825,9 @@ class PosixCondition<Event> : public PosixConditionBase {
     if (poll_read_ != -1) {
       return poll_read_;
     }
-#if defined(__APPLE__)
+#if defined(__APPLE__) || REX_PLATFORM_PROSPERO
+    // Without eventfd, the wake-up is a non-blocking pipe: the read end is polled, and Post writes
+    // to the write end.
     int ends[2];
     if (pipe(ends) != 0) {
       return -1;
@@ -1230,6 +1243,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
         std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
         rex::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
       }
+#elif REX_PLATFORM_PROSPERO
+      // The PS5 libc has no pthread_getname_np, so the name passed to SetName is read back here.
+      std::lock_guard<std::mutex> name_lock(android_pre_api_26_name_mutex_);
+      const size_t length = std::min(std::strlen(android_pre_api_26_name_), result.size() - 1);
+      std::memcpy(result.data(), android_pre_api_26_name_, length);
 #else
       if (pthread_getname_np(thread_, result.data(), result.size() - 1) != 0) {
         REX_ASSERT_ALWAYS();
@@ -1248,27 +1266,40 @@ class PosixCondition<Thread> : public PosixConditionBase {
       if (pthread_equal(thread_, pthread_self())) {
         pthread_setname_np(std::string(name).c_str());
       }
+#elif REX_PLATFORM_PROSPERO
+      pthread_set_name_np(thread_, std::string(name).c_str());
 #else
       pthread_setname_np(thread_, std::string(name).c_str());
 #endif
-#if REX_PLATFORM_ANDROID
+#if REX_PLATFORM_ANDROID || REX_PLATFORM_PROSPERO
       SetAndroidPreAPI26Name(name);
 #endif
     }
   }
 
-#if REX_PLATFORM_ANDROID
+#if REX_PLATFORM_ANDROID || REX_PLATFORM_PROSPERO
   void SetAndroidPreAPI26Name(const std::string_view name) {
+#if REX_PLATFORM_ANDROID
     if (g_android_pthread_getname_np) {
       return;
     }
+#endif
     std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
+#if REX_PLATFORM_PROSPERO
+    const size_t length = std::min(name.size(), sizeof(android_pre_api_26_name_) - 1);
+    std::memcpy(android_pre_api_26_name_, name.data(), length);
+    android_pre_api_26_name_[length] = '\0';
+#else
     rex::copy_truncating(android_pre_api_26_name_, name, rex::CountOf(android_pre_api_26_name_));
+#endif
   }
 #endif
 
 #if defined(__APPLE__)
   u32 GetSystemID() const { return static_cast<u32>(pthread_mach_thread_np(thread_)); }
+#elif REX_PLATFORM_PROSPERO
+  // pthread_t is a pointer on the PS5 libc; the low 32 bits identify the thread within the process.
+  u32 GetSystemID() const { return static_cast<u32>(reinterpret_cast<uintptr_t>(thread_)); }
 #else
   u32 GetSystemID() const { return static_cast<u32>(thread_); }
 #endif
@@ -1282,6 +1313,13 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return std::numeric_limits<u64>::max();
     }
     return (static_cast<u64>(1) << cpu_count) - 1;
+#elif REX_PLATFORM_PROSPERO
+    // The PS5 libc takes a 64-bit mask (CPU n is bit n) through ps5_pthread_getaffinity_np.
+    u64 mask = 0;
+    if (ps5_pthread_getaffinity_np(thread_, sizeof(mask), &mask) != 0) {
+      REX_ASSERT_ALWAYS();
+    }
+    return mask;
 #else
     cpu_set_t cpu_set;
 #if REX_PLATFORM_ANDROID
@@ -1308,6 +1346,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #if defined(__APPLE__)
     // macOS has no pthread affinity masks, so this does nothing.
     (void)mask;
+#elif REX_PLATFORM_PROSPERO
+    if (ps5_pthread_setaffinity_np(thread_, sizeof(mask), &mask) != 0) {
+      REX_ASSERT_ALWAYS();
+    }
 #else
     cpu_set_t cpu_set;
     CPU_ZERO(&cpu_set);
@@ -1370,8 +1412,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return;
     }
 
-#if defined(__APPLE__)
-    // macOS has no sigqueue, so pthread_kill delivers the signal without the sigval payload.
+#if defined(__APPLE__) || REX_PLATFORM_PROSPERO
+    // macOS and the PS5 libc have no sigqueue, so pthread_kill delivers the signal without the
+    // sigval payload. The callback itself is already queued on the thread.
     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadUserCallback));
 #else
     sigval value{};
@@ -1719,7 +1762,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
   int wake_read_ = -1;
   std::atomic<int> wake_write_{-1};
 #endif
-#if REX_PLATFORM_ANDROID
+#if REX_PLATFORM_ANDROID || REX_PLATFORM_PROSPERO
   mutable std::mutex android_pre_api_26_name_mutex_;
   char android_pre_api_26_name_[16];
 #endif
@@ -2288,12 +2331,18 @@ void Thread::Exit(int exit_code) {
 void SetCurrentThreadName(const std::string_view name) {
 #if defined(__APPLE__)
   pthread_setname_np(std::string(name).c_str());
+#elif REX_PLATFORM_PROSPERO
+  pthread_set_name_np(pthread_self(), std::string(name).c_str());
 #else
   pthread_setname_np(pthread_self(), std::string(name).c_str());
 #endif
 #if REX_PLATFORM_ANDROID
   if (!g_android_pthread_getname_np && current_thread) {
     current_thread->GetCondition().SetAndroidPreAPI26Name(name);
+  }
+#elif REX_PLATFORM_PROSPERO
+  if (g_current_thread) {
+    g_current_thread->GetCondition().SetAndroidPreAPI26Name(name);
   }
 #endif
 }

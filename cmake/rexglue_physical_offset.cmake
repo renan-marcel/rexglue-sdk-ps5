@@ -18,6 +18,10 @@ endif ()
 
 if (APPLE AND _rex_offset_arm64)
   set(REX_PHYSICAL_OFFSET_IN_CODE ON)
+elseif (REXGLUE_PROSPERO)
+  # The console's kernel pages are 16 KiB, which the 0x1000 view offset cannot be mapped at. The
+  # offset is added in code, as GuestAddressSpace::Initialize requires for hosts above 4 KiB.
+  set(REX_PHYSICAL_OFFSET_IN_CODE ON)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _rex_offset_arm64)
   set(_rex_offset_default OFF)
   if (NOT CMAKE_CROSSCOMPILING)

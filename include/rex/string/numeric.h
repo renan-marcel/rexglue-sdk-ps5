@@ -28,7 +28,7 @@
 #include <rex/string/text.h>
 #include <rex/types.h>
 
-#if REX_PLATFORM_MAC
+#if REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO
 #include <locale.h>
 #endif
 
@@ -131,7 +131,7 @@ inline T ParseInteger(const std::string_view value, bool force_hex) {
   return result;
 }
 
-#if REX_PLATFORM_MAC
+#if REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO
 template <typename T>
 inline std::from_chars_result portable_float_from_chars(const char* first, const char* last,
                                                         T& value) {
@@ -150,19 +150,28 @@ inline std::from_chars_result portable_float_from_chars(const char* first, const
   std::memcpy(buffer, first, len);
   buffer[len] = '\0';
 
+  char* end = nullptr;
+  errno = 0;
+  T parsed_value;
+#if REX_PLATFORM_PROSPERO
+  // The PS5 process never changes its locale, so the plain C functions already parse in the "C"
+  // locale. newlocale is avoided because the console libc does not guarantee it.
+  if constexpr (std::is_same_v<T, f32>) {
+    parsed_value = strtof(buffer, &end);
+  } else {
+    parsed_value = strtod(buffer, &end);
+  }
+#else
   static locale_t c_numeric_locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
   if (!c_numeric_locale) {
     return {first, std::errc::invalid_argument};
   }
-
-  char* end = nullptr;
-  errno = 0;
-  T parsed_value;
   if constexpr (std::is_same_v<T, f32>) {
     parsed_value = strtof_l(buffer, &end, c_numeric_locale);
   } else {
     parsed_value = strtod_l(buffer, &end, c_numeric_locale);
   }
+#endif
   if (end == buffer) {
     return {first, std::errc::invalid_argument};
   }
@@ -201,7 +210,7 @@ inline T ParseFloat(const std::string_view value, bool force_hex) {
     }
     result = std::bit_cast<T>(pun);
   } else {
-#if REX_PLATFORM_MAC
+#if REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO
     auto [p, error] = portable_float_from_chars(range.data(), range.data() + range.size(), result);
 #else
     auto [p, error] = std::from_chars(range.data(), range.data() + range.size(), result,

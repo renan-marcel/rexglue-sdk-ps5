@@ -1,7 +1,7 @@
 #include <rex/platform.h>
 #include <rex/platform/locale.h>
 
-static_assert(REX_PLATFORM_LINUX, "This file is Linux only");
+static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_PROSPERO, "This file is Linux or PS5 only");
 
 #include <string>
 

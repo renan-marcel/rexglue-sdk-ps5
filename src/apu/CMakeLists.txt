@@ -21,4 +21,11 @@ endforeach ()
 rex_target_pch(rexapu-objects)
 rexglue_add_version_resource(rexapu DESCRIPTION "ReXGlue audio")
 
-add_subdirectory(sdl3)
+# SDL audio is not used on Prospero, which plays through its own audio system.
+if (NOT REXGLUE_PROSPERO)
+  add_subdirectory(sdl3)
+endif ()
+
+if (REXGLUE_PROSPERO)
+  add_subdirectory(prospero)
+endif ()

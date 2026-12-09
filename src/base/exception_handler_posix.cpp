@@ -16,11 +16,74 @@
 
 #include <rex/platform/exception_handler.h>
 
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO
 
 #include <signal.h>
 
+#if REX_PLATFORM_PROSPERO
+#include <ps5platform/context.h>
+#include <x86/fpu.h>
+
+// The PS5 libc follows FreeBSD and names the registers mc_* (checked by ps5platform/context.h).
+// REX_GREG gives the glibc gregs[REG_*] indexing used below over those fields, so the register code
+// reads the same on both. The indices are the glibc REG_ values.
+using greg_t = long;
+enum : int {
+  REG_R8,
+  REG_R9,
+  REG_R10,
+  REG_R11,
+  REG_R12,
+  REG_R13,
+  REG_R14,
+  REG_R15,
+  REG_RDI,
+  REG_RSI,
+  REG_RBP,
+  REG_RBX,
+  REG_RDX,
+  REG_RAX,
+  REG_RCX,
+  REG_RSP,
+  REG_RIP,
+  REG_EFL,
+  REG_CSGSFS,
+  REG_ERR,
+};
+
+inline greg_t& RexGreg(mcontext_t& mc, int reg) {
+  switch (reg) {
+    case REG_R8: return mc.mc_r8;
+    case REG_R9: return mc.mc_r9;
+    case REG_R10: return mc.mc_r10;
+    case REG_R11: return mc.mc_r11;
+    case REG_R12: return mc.mc_r12;
+    case REG_R13: return mc.mc_r13;
+    case REG_R14: return mc.mc_r14;
+    case REG_R15: return mc.mc_r15;
+    case REG_RDI: return mc.mc_rdi;
+    case REG_RSI: return mc.mc_rsi;
+    case REG_RBP: return mc.mc_rbp;
+    case REG_RBX: return mc.mc_rbx;
+    case REG_RDX: return mc.mc_rdx;
+    case REG_RAX: return mc.mc_rax;
+    case REG_RCX: return mc.mc_rcx;
+    case REG_RSP: return mc.mc_rsp;
+    case REG_RIP: return mc.mc_rip;
+    case REG_EFL: return mc.mc_rflags;
+    case REG_ERR: return mc.mc_err;
+    default: break;
+  }
+  // Only the registers above are read or written by the exception handler.
+  std::abort();
+}
+#define REX_GREG(mc, reg) RexGreg(mc, reg)
+#else
+#define REX_GREG(mc, reg) ((mc).gregs[reg])
+#endif
+
 #include <array>
+#include <cstdlib>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -111,27 +174,32 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
   std::memcpy(thread_context.xmm_registers, &mcontext->__fs.__fpu_xmm0,
               sizeof(thread_context.xmm_registers));
 #else
-  thread_context.rip = static_cast<u64>(mcontext.gregs[REG_RIP]);
-  thread_context.eflags = static_cast<u32>(mcontext.gregs[REG_EFL]);
+  thread_context.rip = static_cast<u64>(REX_GREG(mcontext, REG_RIP));
+  thread_context.eflags = static_cast<u32>(REX_GREG(mcontext, REG_EFL));
   // The REG_ order differs from the register numbers in the instruction encoding.
-  thread_context.rax = static_cast<u64>(mcontext.gregs[REG_RAX]);
-  thread_context.rcx = static_cast<u64>(mcontext.gregs[REG_RCX]);
-  thread_context.rdx = static_cast<u64>(mcontext.gregs[REG_RDX]);
-  thread_context.rbx = static_cast<u64>(mcontext.gregs[REG_RBX]);
-  thread_context.rsp = static_cast<u64>(mcontext.gregs[REG_RSP]);
-  thread_context.rbp = static_cast<u64>(mcontext.gregs[REG_RBP]);
-  thread_context.rsi = static_cast<u64>(mcontext.gregs[REG_RSI]);
-  thread_context.rdi = static_cast<u64>(mcontext.gregs[REG_RDI]);
-  thread_context.r8 = static_cast<u64>(mcontext.gregs[REG_R8]);
-  thread_context.r9 = static_cast<u64>(mcontext.gregs[REG_R9]);
-  thread_context.r10 = static_cast<u64>(mcontext.gregs[REG_R10]);
-  thread_context.r11 = static_cast<u64>(mcontext.gregs[REG_R11]);
-  thread_context.r12 = static_cast<u64>(mcontext.gregs[REG_R12]);
-  thread_context.r13 = static_cast<u64>(mcontext.gregs[REG_R13]);
-  thread_context.r14 = static_cast<u64>(mcontext.gregs[REG_R14]);
-  thread_context.r15 = static_cast<u64>(mcontext.gregs[REG_R15]);
+  thread_context.rax = static_cast<u64>(REX_GREG(mcontext, REG_RAX));
+  thread_context.rcx = static_cast<u64>(REX_GREG(mcontext, REG_RCX));
+  thread_context.rdx = static_cast<u64>(REX_GREG(mcontext, REG_RDX));
+  thread_context.rbx = static_cast<u64>(REX_GREG(mcontext, REG_RBX));
+  thread_context.rsp = static_cast<u64>(REX_GREG(mcontext, REG_RSP));
+  thread_context.rbp = static_cast<u64>(REX_GREG(mcontext, REG_RBP));
+  thread_context.rsi = static_cast<u64>(REX_GREG(mcontext, REG_RSI));
+  thread_context.rdi = static_cast<u64>(REX_GREG(mcontext, REG_RDI));
+  thread_context.r8 = static_cast<u64>(REX_GREG(mcontext, REG_R8));
+  thread_context.r9 = static_cast<u64>(REX_GREG(mcontext, REG_R9));
+  thread_context.r10 = static_cast<u64>(REX_GREG(mcontext, REG_R10));
+  thread_context.r11 = static_cast<u64>(REX_GREG(mcontext, REG_R11));
+  thread_context.r12 = static_cast<u64>(REX_GREG(mcontext, REG_R12));
+  thread_context.r13 = static_cast<u64>(REX_GREG(mcontext, REG_R13));
+  thread_context.r14 = static_cast<u64>(REX_GREG(mcontext, REG_R14));
+  thread_context.r15 = static_cast<u64>(REX_GREG(mcontext, REG_R15));
+#if REX_PLATFORM_PROSPERO
+  const auto* fpu = reinterpret_cast<const struct savefpu*>(mcontext.mc_fpstate);
+  std::memcpy(thread_context.xmm_registers, fpu->sv_xmm, sizeof(thread_context.xmm_registers));
+#else
   std::memcpy(thread_context.xmm_registers, mcontext.fpregs->_xmm,
               sizeof(thread_context.xmm_registers));
+#endif
 #endif
 #elif REX_ARCH_ARM64
 #if REX_PLATFORM_MAC
@@ -217,7 +285,7 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       }
 #else
       access_violation_operation =
-          (static_cast<u64>(mcontext.gregs[REG_ERR]) & kX86PageFaultErrorCodeWrite)
+          (static_cast<u64>(REX_GREG(mcontext, REG_ERR)) & kX86PageFaultErrorCodeWrite)
               ? Exception::AccessViolationOperation::kWrite
               : Exception::AccessViolationOperation::kRead;
 #endif
@@ -358,8 +426,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                     &thread_context.xmm_registers[modified_register_index], sizeof(VectorRegister));
       }
 #else
-      mcontext.gregs[REG_RIP] = static_cast<greg_t>(thread_context.rip);
-      mcontext.gregs[REG_EFL] = static_cast<greg_t>(thread_context.eflags);
+      REX_GREG(mcontext, REG_RIP) = static_cast<greg_t>(thread_context.rip);
+      REX_GREG(mcontext, REG_EFL) = static_cast<greg_t>(thread_context.eflags);
       u32 modified_register_index;
       // The order must match the order in X64Register.
       static const size_t kIntRegisterMap[] = {
@@ -369,14 +437,20 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       u16 modified_int_registers_remaining = ex.GetModifiedIntRegisters();
       while (rex::bit_scan_forward(modified_int_registers_remaining, &modified_register_index)) {
         modified_int_registers_remaining &= ~(UINT16_C(1) << modified_register_index);
-        mcontext.gregs[kIntRegisterMap[modified_register_index]] =
+        REX_GREG(mcontext, kIntRegisterMap[modified_register_index]) =
             static_cast<greg_t>(thread_context.int_registers[modified_register_index]);
       }
       u16 modified_xmm_registers_remaining = ex.GetModifiedXMMRegisters();
       while (rex::bit_scan_forward(modified_xmm_registers_remaining, &modified_register_index)) {
         modified_xmm_registers_remaining &= ~(UINT16_C(1) << modified_register_index);
+#if REX_PLATFORM_PROSPERO
+        auto* fpu_state = reinterpret_cast<struct savefpu*>(mcontext.mc_fpstate);
+        std::memcpy(&fpu_state->sv_xmm[modified_register_index],
+                    &thread_context.xmm_registers[modified_register_index], sizeof(VectorRegister));
+#else
         std::memcpy(&mcontext.fpregs->_xmm[modified_register_index],
                     &thread_context.xmm_registers[modified_register_index], sizeof(VectorRegister));
+#endif
       }
 #endif
 #elif REX_ARCH_ARM64
@@ -515,4 +589,4 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
 
 }  // namespace rex::platform
 
-#endif  // REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#endif  // REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_PROSPERO

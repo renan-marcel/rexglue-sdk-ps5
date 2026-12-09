@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/atomic_ref.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -223,12 +224,12 @@ bool OnAccessViolation(rex::platform::Exception* ex, void* data) {
 
 PageEntry LoadPageEntry(PageEntry& slot) {
   PageEntry entry;
-  entry.qword = std::atomic_ref<u64>(slot.qword).load(std::memory_order_acquire);
+  entry.qword = ::rex::atomic_ref<u64>(slot.qword).load(std::memory_order_acquire);
   return entry;
 }
 
 void StorePageEntry(PageEntry& slot, PageEntry entry) {
-  std::atomic_ref<u64>(slot.qword).store(entry.qword, std::memory_order_release);
+  ::rex::atomic_ref<u64>(slot.qword).store(entry.qword, std::memory_order_release);
 }
 
 }  // namespace
@@ -1035,6 +1036,22 @@ bool BaseHeap::ReapplyHostPageAccess(void* host_address, bool is_write) {
   return allowed && rex::memory::Protect(page, host_page_size, expected, nullptr);
 }
 
+bool BaseHeap::EnsureHostBacking(u32 start_page_number, u32 end_page_number) {
+  const u32 host_page_size = memory_->system_page_size_;
+  if (page_size_ >= host_page_size || IsRawPhysicalView(*this)) {
+    return true;
+  }
+  // The same host pages SyncHostPageAccess protects for these guest pages.
+  const u64 guest_byte_start = static_cast<u64>(start_page_number) << page_size_shift_;
+  const u64 guest_byte_end = ((static_cast<u64>(end_page_number) + 1) << page_size_shift_) - 1;
+  const u32 host_page_first =
+      static_cast<u32>((guest_byte_start + host_address_offset_) / host_page_size);
+  const u32 host_page_last = static_cast<u32>((guest_byte_end + host_address_offset_) / host_page_size);
+  u8* const pointer = membase_ + heap_base_ + static_cast<size_t>(host_page_first) * host_page_size;
+  const size_t length = (static_cast<size_t>(host_page_last - host_page_first) + 1) * host_page_size;
+  return rex::memory::EnsureCommitted(pointer, length);
+}
+
 bool BaseHeap::SyncHostPageAccess(u32 start_page_number, u32 end_page_number) {
   const u32 host_page_size = memory_->system_page_size_;
   if (page_size_ >= host_page_size || IsRawPhysicalView(*this)) {
@@ -1292,6 +1309,11 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
     StorePageEntry(page_table_[page_number], page_entry);
   }
 
+  if ((allocation_type & kernel::kMemoryAllocationCommit) &&
+      !EnsureHostBacking(start_page_number, end_page_number)) {
+    DeferLog(rex::log::Level::kError, "BaseHeap::AllocFixed failed to back range on host");
+    return false;
+  }
   if (!SyncHostPageAccess(start_page_number, end_page_number)) {
     return false;
   }
@@ -1448,6 +1470,11 @@ bool BaseHeap::AllocRangeLocked(u32 low_address, u32 high_address, u32 size, u32
     StorePageEntry(page_table_[page_number], page_entry);
   }
 
+  if ((allocation_type & kernel::kMemoryAllocationCommit) &&
+      !EnsureHostBacking(start_page_number, end_page_number)) {
+    DeferLog(rex::log::Level::kError, "BaseHeap::AllocRange failed to back range on host");
+    return false;
+  }
   if (!SyncHostPageAccess(start_page_number, end_page_number)) {
     return false;
   }

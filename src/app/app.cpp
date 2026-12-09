@@ -30,6 +30,17 @@
 #include <rex/hid/input_system.h>
 #include <rex/ui/ui_system.h>
 #include <rex/string/text.h>
+#if REX_PLATFORM_PROSPERO
+#include <apu/prospero/prospero_audio_driver.h>
+#include <hid/prospero/prospero_pad_input_driver.h>
+#include <ui/prospero/prospero_ui_driver.h>
+
+// Console system calls. They are declared at file scope so they keep their C names.
+extern "C" {
+int sceSystemServiceLoadExec(const char* path, const char* const* argv);
+int sceKernelUsleep(uint32_t microseconds);
+}
+#endif
 #include <rex/utility.h>
 
 #include "ui/ui_control.h"
@@ -301,7 +312,20 @@ Result<i32> App::OnToolAction(const CLIActionHit& hit) {
 
 void App::OnModules(std::vector<std::string>&) {}
 
+#if REX_PLATFORM_PROSPERO
+// The PS5 drivers are compiled into the program, so their providers are registered as code
+// modules. A title that overrides this hook should call App::OnRegisterModules first.
+void App::OnRegisterModules(std::vector<IModule*>& modules) {
+  static apu::prospero::ProsperoAudioProvider audio_provider;
+  static hid::prospero::ProsperoInputProvider input_provider;
+  static ui::prospero::ProsperoUIProvider ui_provider;
+  modules.push_back(&audio_provider);
+  modules.push_back(&input_provider);
+  modules.push_back(&ui_provider);
+}
+#else
 void App::OnRegisterModules(std::vector<IModule*>&) {}
+#endif
 
 Result<void> App::OnInit() {
   return Ok();
@@ -478,6 +502,19 @@ Result<void> App::Init(const CLIArgList& args) {
         }
       }
     }
+#if REX_PLATFORM_PROSPERO
+    // The user config is applied after the title config, so a settings menu can save only the
+    // options it owns and every other title default still applies.
+    if (const std::filesystem::path user_file = REX_PATHS().user_config_file.Get();
+        !user_file.empty()) {
+      std::error_code exists;
+      if (std::filesystem::exists(user_file, exists)) {
+        if (auto loaded = settings.Load(user_file, SettingLayer::kFile); !loaded) {
+          REXLOG_WARN("{}, so the user config is ignored", loaded.error().GetDescription());
+        }
+      }
+    }
+#endif
     settings_control.ApplyEnvironment();
     const bool takes_lock =
         !state.tool || state.tool->action.tool_options.Has(CLIToolOption::kInstanceLock);
@@ -678,5 +715,21 @@ int App::Shutdown() {
   detail::FinishTeardown();
   return state.final_code;
 }
+
+#if REX_PLATFORM_PROSPERO
+namespace detail {
+
+[[noreturn]] void ExitToSystem(int exit_code) noexcept {
+  REXLOG_INFO("Exiting the title with code {}", exit_code);
+  rex::log::Flush();
+  (void)sceSystemServiceLoadExec("exit", nullptr);
+  // LoadExec replaces the process. If it returns, the process must not return from main.
+  for (;;) {
+    (void)sceKernelUsleep(100000);
+  }
+}
+
+}  // namespace detail
+#endif
 
 }  // namespace rex::app
