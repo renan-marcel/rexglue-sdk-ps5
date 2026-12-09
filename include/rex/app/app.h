@@ -399,6 +399,11 @@ int RunGuarded(Fn&& fn) noexcept {
 REX_APP_API CLIArgList GetWindowsCommandLine();
 #endif
 
+#if REX_PLATFORM_PROSPERO
+/** Flushes the log and hands the console back to the system menu. Does not return. */
+[[noreturn]] REX_APP_API void ExitToSystem(int exit_code) noexcept;
+#endif
+
 }  // namespace detail
 
 }  // namespace rex::app
@@ -421,6 +426,14 @@ REX_APP_API CLIArgList GetWindowsCommandLine();
   int main(int argc, char** argv) {                                      \
     return ::rex::app::detail::RunGuarded(                               \
         [&] { return fn(::rex::CLIArgList::Parse(argc, argv)); });       \
+  }
+#elif REX_PLATFORM_PROSPERO
+// The PS5 title returns to the system menu through ExitToSystem instead of returning from main.
+#define REX_DETAIL_ENTRY_POINTS(fn)                                             \
+  int main(int argc, char** argv) {                                             \
+    const int rex_exit_code = ::rex::app::detail::RunGuarded(                   \
+        [&] { return fn(::rex::CLIArgList::Parse(argc, argv)); });              \
+    ::rex::app::detail::ExitToSystem(rex_exit_code);                            \
   }
 #else
 #define REX_DETAIL_ENTRY_POINTS(fn)                                \

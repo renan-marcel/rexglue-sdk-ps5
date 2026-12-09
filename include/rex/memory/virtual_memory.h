@@ -80,6 +80,19 @@ REX_API bool IsWritableExecutableMemorySupported();
 REX_API void* AllocFixed(void* base_address, size_t length, AllocationType allocation_type,
                          PageAccess access);
 
+// Gives physical backing to every page of [base_address, base_address + length) that has none,
+// leaving the newly backed pages without access and every already backed page untouched.
+// Guest heaps with pages smaller than host pages commit through protection changes alone, which
+// leaves an unbacked page unbacked on Prospero, whose arena is reserved without backing. Elsewhere
+// the guest views are file mappings that the kernel fills on first touch, so this is a no-op.
+#if REX_PLATFORM_PROSPERO
+REX_API bool EnsureCommitted(void* base_address, size_t length);
+#else
+inline bool EnsureCommitted(void*, size_t) {
+  return true;
+}
+#endif
+
 /**
  * Decommits or releases host pages.
  *

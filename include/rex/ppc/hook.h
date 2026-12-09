@@ -41,16 +41,26 @@
  * REX_HOOK(ExampleFunction, ExampleHook);
  * @endcode
  */
+// A static platform links the runtime into the title, where no DLL boundary lets the title's own
+// definition of an export (such as Dead Space 2's __imp__XamSwapDisc) take precedence. There the
+// runtime's exports are weak, so a strong definition in the title replaces them, as an executable's
+// does over the DLL on Windows.
+#if REX_PLATFORM_PROSPERO
+#define REX_DETAIL_HOOK_LINKAGE __attribute__((weak))
+#else
+#define REX_DETAIL_HOOK_LINKAGE
+#endif
+
 #ifdef REXGLUE_ENABLE_PROFILING
 #include <tracy/Tracy.hpp>
 #define REX_HOOK(subroutine, function)                           \
-  extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(subroutine) {      \
+  extern "C" REX_DETAIL_ENTRY_EXPORT REX_DETAIL_HOOK_LINKAGE REX_FUNC(subroutine) {      \
     ZoneNamedN(___tracy_hook_zone, #subroutine, TracyIsStarted); \
     rex::ppc::GuestToHostThunk<function>(ctx, base);             \
   }
 #else
 #define REX_HOOK(subroutine, function)                      \
-  extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(subroutine) { \
+  extern "C" REX_DETAIL_ENTRY_EXPORT REX_DETAIL_HOOK_LINKAGE REX_FUNC(subroutine) { \
     rex::ppc::GuestToHostThunk<function>(ctx, base);        \
   }
 #endif
@@ -66,7 +76,7 @@
  * }
  * @endcode
  */
-#define REX_HOOK_RAW(name) extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(name)
+#define REX_HOOK_RAW(name) extern "C" REX_DETAIL_ENTRY_EXPORT REX_DETAIL_HOOK_LINKAGE REX_FUNC(name)
 
 /**
  * Defines a stub that logs a warning on the first call and at Dev level on later calls.
@@ -78,7 +88,7 @@
  * @endcode
  */
 #define REX_STUB(subroutine)                                                         \
-  extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(subroutine) {                          \
+  extern "C" REX_DETAIL_ENTRY_EXPORT REX_DETAIL_HOOK_LINKAGE REX_FUNC(subroutine) {                          \
     static constinit ::std::atomic_flag rex_stub_seen_;                              \
     ::rex::log::detail::WriteStub(::rex::log::cpu, rex_stub_seen_, #subroutine, {}); \
   }
@@ -94,7 +104,7 @@
  * @endcode
  */
 #define REX_STUB_LOG(subroutine, msg)                                                 \
-  extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(subroutine) {                           \
+  extern "C" REX_DETAIL_ENTRY_EXPORT REX_DETAIL_HOOK_LINKAGE REX_FUNC(subroutine) {                           \
     static constinit ::std::atomic_flag rex_stub_seen_;                               \
     ::rex::log::detail::WriteStub(::rex::log::cpu, rex_stub_seen_, #subroutine, msg); \
   }
@@ -110,7 +120,7 @@
  * @endcode
  */
 #define REX_STUB_RETURN(subroutine, value)                                           \
-  extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(subroutine) {                          \
+  extern "C" REX_DETAIL_ENTRY_EXPORT REX_DETAIL_HOOK_LINKAGE REX_FUNC(subroutine) {                          \
     static constinit ::std::atomic_flag rex_stub_seen_;                              \
     const auto rex_stub_value_ = (value);                                            \
     ::rex::log::detail::WriteStubValue(::rex::log::cpu, rex_stub_seen_, #subroutine, \

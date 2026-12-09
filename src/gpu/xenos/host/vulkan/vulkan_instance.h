@@ -89,6 +89,9 @@ class VulkanInstance : public rex::NonCopyable {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
 #include "gpu/xenos/host/vulkan/functions/instance_khr_win32_surface.inc"
 #endif
+#if REX_PLATFORM_PROSPERO
+#include "gpu/xenos/host/vulkan/functions/instance_khr_display.inc"
+#endif
 #ifdef VK_USE_PLATFORM_METAL_EXT
 #include "gpu/xenos/host/vulkan/functions/instance_ext_metal_surface.inc"
 #endif
@@ -110,6 +113,10 @@ class VulkanInstance : public rex::NonCopyable {
    */
   struct Extensions {
     bool ext_KHR_surface = false;
+#if REX_PLATFORM_PROSPERO
+    // The PS5 presents through displays rather than a window system.
+    bool ext_KHR_display = false;
+#endif
 #ifdef VK_USE_PLATFORM_XCB_KHR
     bool ext_KHR_xcb_surface = false;
 #endif

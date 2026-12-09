@@ -42,8 +42,10 @@ set(REQUIRED_SUBMODULES
     xxHash
     spdlog
     imgui
-    sdl3
 )
+if (NOT REXGLUE_PROSPERO)
+  list(APPEND REQUIRED_SUBMODULES sdl3)
+endif ()
 
 list(APPEND REQUIRED_SUBMODULES glslang)
 
@@ -169,6 +171,10 @@ set(SPDLOG_BUILD_EXAMPLE OFF)
 set(SPDLOG_BUILD_TESTS OFF)
 set(SPDLOG_BUILD_BENCH OFF)
 set(SPDLOG_INSTALL OFF)
+if (REXGLUE_PROSPERO)
+  # The console's libc declares fwrite_unlocked but no system module exports it.
+  set(SPDLOG_FWRITE_UNLOCKED OFF CACHE BOOL "" FORCE)
+endif ()
 set(SPDLOG_SYSTEM_INCLUDES ON)
 add_subdirectory(spdlog)
 target_compile_options(spdlog PRIVATE -w)
@@ -212,8 +218,10 @@ if (APPLE)
 endif ()
 
 #=============================================================================
-# SDL3 - Cross-platform media layer
+# SDL3 - Cross-platform media layer (not used on Prospero: the PS5 build has its own
+# window, pad and audio backends, and the console's libc has no thread-less SDL path)
 #=============================================================================
+if (NOT REXGLUE_PROSPERO)
 set(SDL_INSTALL ON)
 set(SDL_SHARED ON)
 set(SDL_STATIC OFF)
@@ -273,6 +281,7 @@ if (UNIX AND NOT APPLE)
 endif ()
 
 add_subdirectory(sdl3)
+endif ()
 foreach (sdl_target SDL3-static SDL3-shared SDL3_test SDL_uclibc)
   if (TARGET ${sdl_target})
     target_compile_options(${sdl_target} PRIVATE -w)
@@ -309,6 +318,11 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 # the prefix is the default. In a project that builds the SDK from source that changes the
 # project's own cache, so the next configure sees a relative prefix.
 set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OFF)
+# glslang's build keys its POSIX sources on UNIX; the PS5 toolchain is Generic, so UNIX is
+# forced for this subproject only (block scope), as the Prospero toolchain is POSIX-compatible.
+if (REXGLUE_PROSPERO AND NOT UNIX)
+  set(UNIX TRUE)
+endif ()
 add_subdirectory(glslang)
 endblock()
 foreach (glslang_target glslang MachineIndependent GenericCodeGen OSDependent SPIRV)
@@ -431,6 +445,11 @@ configure_file(
   "${FFMPEG_OVERLAY_SRC_DIR}/bsf_list.c" "${FFMPEG_OVERLAY_BUILD_DIR}/libavcodec/bsf_list.c"
   COPYONLY
 )
+# Platform config.h: selects the generated config_<platform>.h, and on PS5 the Linux x86-64 one.
+configure_file(
+  "${FFMPEG_OVERLAY_SRC_DIR}/config.h" "${FFMPEG_OVERLAY_BUILD_DIR}/config.h"
+  COPYONLY
+)
 
 # Common defines for both libraries
 set(FFMPEG_COMMON_DEFINES HAVE_AV_CONFIG_H _USE_MATH_DEFINES # For M_PI/etc
@@ -551,6 +570,8 @@ if (IS_ARM64)
   )
   target_compile_definitions(libavutil PRIVATE HAVE_NEON=1 HAVE_ARMV8=1 HAVE_INLINE_ASM=1)
 endif ()
+
+target_include_directories(libavutil BEFORE PRIVATE "${FFMPEG_OVERLAY_BUILD_DIR}")
 
 target_include_directories(
   libavutil

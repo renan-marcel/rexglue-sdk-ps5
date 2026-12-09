@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <rex/atomic_ref.h>
 #include <atomic>
 #include <bit>
 #include <compare>
@@ -103,9 +104,9 @@ struct EndianValue {
    * @return The value in native byte order.
    */
   T Load(std::memory_order order) const {
-    static_assert(std::atomic_ref<T>::is_always_lock_free);
-    REX_ASSERT(std::bit_cast<uintptr_t>(&value) % std::atomic_ref<T>::required_alignment == 0);
-    const T raw = std::atomic_ref<T>(const_cast<T&>(value)).load(order);
+    static_assert(::rex::atomic_ref<T>::is_always_lock_free);
+    REX_ASSERT(std::bit_cast<uintptr_t>(&value) % ::rex::atomic_ref<T>::required_alignment == 0);
+    const T raw = ::rex::atomic_ref<T>(const_cast<T&>(value)).load(order);
     if constexpr (std::endian::native == E) {
       return raw;
     }
@@ -114,12 +115,12 @@ struct EndianValue {
 
   /** Stores a native value in byte order E atomically. */
   void Store(T src, std::memory_order order) {
-    static_assert(std::atomic_ref<T>::is_always_lock_free);
-    REX_ASSERT(std::bit_cast<uintptr_t>(&value) % std::atomic_ref<T>::required_alignment == 0);
+    static_assert(::rex::atomic_ref<T>::is_always_lock_free);
+    REX_ASSERT(std::bit_cast<uintptr_t>(&value) % ::rex::atomic_ref<T>::required_alignment == 0);
     if constexpr (std::endian::native != E) {
       src = rex::byte_swap(src);
     }
-    std::atomic_ref<T>(value).store(src, order);
+    ::rex::atomic_ref<T>(value).store(src, order);
   }
 
   /**
@@ -130,14 +131,14 @@ struct EndianValue {
    * @return True when the value matched and desired was stored.
    */
   bool CompareExchange(T& expected, T desired, std::memory_order order) {
-    static_assert(std::atomic_ref<T>::is_always_lock_free);
-    REX_ASSERT(std::bit_cast<uintptr_t>(&value) % std::atomic_ref<T>::required_alignment == 0);
+    static_assert(::rex::atomic_ref<T>::is_always_lock_free);
+    REX_ASSERT(std::bit_cast<uintptr_t>(&value) % ::rex::atomic_ref<T>::required_alignment == 0);
     T raw_expected = expected;
     if constexpr (std::endian::native != E) {
       raw_expected = rex::byte_swap(expected);
       desired = rex::byte_swap(desired);
     }
-    if (std::atomic_ref<T>(value).compare_exchange_strong(raw_expected, desired, order)) {
+    if (::rex::atomic_ref<T>(value).compare_exchange_strong(raw_expected, desired, order)) {
       return true;
     }
     if constexpr (std::endian::native != E) {

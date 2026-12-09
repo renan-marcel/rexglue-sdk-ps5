@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/atomic_ref.h>
 #include <algorithm>
 #include <atomic>
 
@@ -38,7 +39,7 @@ size_t BitMap::AcquireEntry() {
     i64 acquired_idx = -1;
 
     do {
-      entry = std::atomic_ref<u64>(data_[i]).load(std::memory_order_relaxed);
+      entry = ::rex::atomic_ref<u64>(data_[i]).load(std::memory_order_relaxed);
       u8 index = lzcnt(entry);
       if (index == kDataSizeBits) {
         acquired_idx = -1;
@@ -50,7 +51,7 @@ size_t BitMap::AcquireEntry() {
       REX_ASSERT((entry & bit) != 0);
 
       acquired_idx = index;
-    } while (!std::atomic_ref<u64>(data_[i]).compare_exchange_strong(entry, new_entry));
+    } while (!::rex::atomic_ref<u64>(data_[i]).compare_exchange_strong(entry, new_entry));
 
     if (acquired_idx != -1) {
       return (i * kDataSizeBits) + acquired_idx;
@@ -73,7 +74,7 @@ void BitMap::ReleaseEntry(size_t index) {
     REX_ASSERT((entry & bit) == 0);
 
     new_entry = entry | bit;
-  } while (!std::atomic_ref<u64>(data_[slot]).compare_exchange_strong(entry, new_entry));
+  } while (!::rex::atomic_ref<u64>(data_[slot]).compare_exchange_strong(entry, new_entry));
 }
 
 void BitMap::Resize(size_t new_size_bits) {

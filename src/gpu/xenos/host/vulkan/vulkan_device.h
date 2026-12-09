@@ -101,6 +101,8 @@ class VulkanDevice : public rex::NonCopyable {
     VkDeviceSize optimalBufferCopyOffsetAlignment = 1;
     VkDeviceSize optimalBufferCopyRowPitchAlignment = 1;
     VkDeviceSize nonCoherentAtomSize = 256;
+    float timestampPeriod = 0.0f;
+    VkBool32 timestampComputeAndGraphics = VK_FALSE;
 
     bool robustBufferAccess = false;
     bool fullDrawIndexUint32 = false;

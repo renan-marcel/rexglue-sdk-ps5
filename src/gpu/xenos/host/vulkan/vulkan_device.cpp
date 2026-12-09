@@ -558,6 +558,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   REX_VK_LIMIT(optimalBufferCopyOffsetAlignment)
   REX_VK_LIMIT(optimalBufferCopyRowPitchAlignment)
   REX_VK_LIMIT(nonCoherentAtomSize)
+  REX_VK_LIMIT(timestampPeriod)
+  REX_VK_LIMIT(timestampComputeAndGraphics)
 
   if (with_gpu_emulation) {
     REX_VK_FEATURE(robustBufferAccess)

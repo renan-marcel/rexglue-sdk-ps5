@@ -24,8 +24,14 @@ class REX_API PathSettings final : public SettingOwner {
 
   REX_SETTING(std::filesystem::path, config_file, "{app.root}/{app.name}.toml", "Config file",
               kInitOnly, kNoSave);
-  REX_SETTING(std::filesystem::path, user_root, "{app.root}/user", "Saves and per player data",
-              kInitOnly);
+  // The PS5 title folder is read-only, so its writable data lives under /data/<app>.
+  REX_SETTING(std::filesystem::path, user_root,
+              REX_PLATFORM_PROSPERO ? "/data/{app.name}" : "{app.root}/user",
+              "Saves and per player data", kInitOnly);
+  // A writable config layered over config_file. Only the PS5 loads it, and its in-game settings
+  // save there, so the read-only title config is not written.
+  REX_SETTING(std::filesystem::path, user_config_file, "{app.user_root}/{app.name}.toml",
+              "User config layered over config_file on PS5", kInitOnly, kNoSave);
   REX_SETTING(std::filesystem::path, cache_root, "{app.user_root}/cache",
               "Shader and pipeline caches, no shader storage when empty", kInitOnly);
 };

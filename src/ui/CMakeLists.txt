@@ -45,4 +45,11 @@ endforeach ()
 rex_target_pch(rexui-objects)
 rexglue_add_version_resource(rexui DESCRIPTION "ReXGlue UI")
 
-add_subdirectory(sdl3)
+# SDL windowing is not used on Prospero, which creates its window through the VK_KHR_display path.
+if (NOT REXGLUE_PROSPERO)
+  add_subdirectory(sdl3)
+endif ()
+
+if (REXGLUE_PROSPERO)
+  add_subdirectory(prospero)
+endif ()

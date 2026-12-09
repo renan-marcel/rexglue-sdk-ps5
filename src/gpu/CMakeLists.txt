@@ -16,7 +16,9 @@ target_include_directories(
 )
 rexglue_add_version_resource(rexgpu DESCRIPTION "ReXGlue graphics")
 
-if (NOT WIN32 AND NOT APPLE)
+# X11 and Wayland are the Linux presenter's window systems. The PS5 presents through its own
+# display path (VK_KHR_display), so it needs neither.
+if (NOT WIN32 AND NOT APPLE AND NOT REXGLUE_PROSPERO)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(X11_XCB REQUIRED x11-xcb)
   pkg_check_modules(WAYLAND REQUIRED wayland-client)
@@ -31,3 +33,7 @@ target_include_directories(
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(rexgpu ${REX_GPU_SCOPE} rexbase)
+
+# The custom texture pack library, which the Vulkan texture cache draws replacements from.
+add_subdirectory(custom_texture)
+target_link_libraries(rexgpu PRIVATE rexgpu-custom-texture)

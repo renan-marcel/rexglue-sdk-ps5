@@ -313,7 +313,7 @@ u32 XamUserWriteProfileSettings_entry([[maybe_unused]] u32 title_id, u32 user_in
       case rex::xam::UserProfile::Setting::Type::kInt64:
       case rex::xam::UserProfile::Setting::Type::kDateTime:
       default: {
-        REX_XAM_STUB("XamUserWriteProfileSettings data type {}", setting_type);
+        REX_XAM_STUB("XamUserWriteProfileSettings data type {}", static_cast<u32>(setting_type));
       } break;
     };
   }

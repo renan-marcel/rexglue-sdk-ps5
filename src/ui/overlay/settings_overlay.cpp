@@ -30,7 +30,12 @@ SettingsOverlayDialog::SettingsOverlayDialog(const ModuleOverlayContext& context
       key_bindings_(context.base.key_bindings),
       input_(context.base.input),
       input_settings_(context.base.input_settings) {
+#if REX_PLATFORM_PROSPERO
+  // The title config is read-only on the console, so the settings save to the user config.
+  config_path_ = REX_PATHS().user_config_file.Get();
+#else
   config_path_ = REX_PATHS().config_file.Get();
+#endif
 }
 
 SettingsOverlayDialog::~SettingsOverlayDialog() {}

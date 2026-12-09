@@ -35,6 +35,11 @@ if (WIN32)
   list(APPEND REXGLUE_MODULE_TARGETS rexhid-xinput)
 endif ()
 
+# On PS5 the drivers are static libraries that the title links, so they are exported as well.
+if (REXGLUE_PROSPERO)
+  list(APPEND REXGLUE_MODULE_TARGETS rexapu-prospero rexhid-prospero rexui-prospero)
+endif ()
+
 if (REXGLUE_GPU_D3D12)
   list(APPEND REXGLUE_MODULE_TARGETS rexgpu-xenos-d3d12)
 endif ()

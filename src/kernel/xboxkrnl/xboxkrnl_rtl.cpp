@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/atomic_ref.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -389,7 +390,7 @@ struct X_RTL_CRITICAL_SECTION {
 #pragma pack(pop)
 REX_STATIC_ASSERT_SIZE(X_RTL_CRITICAL_SECTION, 28);
 static_assert(offsetof(X_RTL_CRITICAL_SECTION, lock_count) %
-                  std::atomic_ref<i32>::required_alignment ==
+                  ::rex::atomic_ref<i32>::required_alignment ==
               0);
 
 namespace {

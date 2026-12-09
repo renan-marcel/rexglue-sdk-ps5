@@ -35,6 +35,7 @@
 #endif
 
 #include "gpu/xenos/host/present_policy.h"
+#include "gpu/xenos/host/vulkan/vulkan_display_surface.h"
 
 namespace rex {
 namespace gpu {
@@ -160,6 +161,11 @@ gpu::Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
 #if REX_PLATFORM_MAC
   if (instance_extensions.ext_EXT_metal_surface) {
     type_flags |= gpu::Surface::kTypeFlagCAMetalLayer;
+  }
+#endif
+#if REX_PLATFORM_PROSPERO
+  if (instance_extensions.ext_KHR_display) {
+    type_flags |= gpu::Surface::kTypeFlagDisplayKHR;
   }
 #endif
   return type_flags;
@@ -333,6 +339,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
         surface_create_info.pLayer = metal_surface.GetLayer();
         vulkan_surface_create_result = ifn.vkCreateMetalSurfaceEXT(
             instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
+      } break;
+#endif
+#if REX_PLATFORM_PROSPERO
+      case gpu::Surface::kTypeIndexDisplayKHR: {
+        vulkan_surface_create_result = CreateDisplayKHRSurface(
+            ifn, instance, vulkan_device_->GetPhysicalDevice(), new_surface_width, new_surface_height,
+            paint_context_.vulkan_surface);
       } break;
 #endif
       default:

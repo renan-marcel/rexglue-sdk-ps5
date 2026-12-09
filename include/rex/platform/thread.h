@@ -345,6 +345,18 @@ struct REX_API Fiber {
   bool is_thread_fiber_ = false;
 
   static void Trampoline();
+#elif REX_PLATFORM_PROSPERO
+  // Saved callee-saved state, laid out for the switch in fiber_prospero.cpp:
+  //   [0] rbx  [1] rbp  [2] r12  [3] r13  [4] r14  [5] r15  [6] rsp
+  //   [7] mxcsr (low 32 bits) | x87 control word (bits 32..47)
+  u64 regs_[8]{};
+  void* stack_ = nullptr;
+  size_t stack_size_ = 0;
+  void (*entry_)(void*) = nullptr;
+  void* arg_ = nullptr;
+  bool is_thread_fiber_ = false;
+
+  static void Trampoline();
 #endif
 };
 
