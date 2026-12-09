@@ -308,6 +308,11 @@ class Presenter {
     bool GetDither() const { return dither_; }
     void SetDither(bool new_dither) { dither_ = new_dither; }
 
+    // Frame generation (2x): a game frame is preceded on screen by the blend of the previous
+    // and the current game frame. Adds one frame of latency. Vulkan only.
+    bool GetFrameBlend() const { return frame_blend_; }
+    void SetFrameBlend(bool new_frame_blend) { frame_blend_ = new_frame_blend; }
+
    private:
     // Tools, rather than the emulator itself, must not allow overscan cutoff
     // and must use the kBilinear effect as the image must be as close to the
@@ -321,6 +326,7 @@ class Presenter {
     FsrQualityMode fsr_quality_mode_ = FsrQualityMode::kAuto;
 #endif
     bool dither_ = false;
+    bool frame_blend_ = false;
   };
 
   Presenter(const Presenter& presenter) = delete;

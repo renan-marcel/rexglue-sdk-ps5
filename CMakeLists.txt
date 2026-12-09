@@ -37,6 +37,8 @@ if(REXGLUE_BUILD_TEXPACK AND (REXGLUE_PROSPERO OR CMAKE_CROSSCOMPILING))
 endif()
 option(REXGLUE_ENABLE_SANITIZERS "Enable UndefinedBehaviorSanitizer" OFF)
 option(REXGLUE_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (experimental)" OFF)
+option(REXGLUE_PRESENT_FSR_SHADERS
+       "Build the CAS and FSR 1 presenter effects from the precompiled SPIR-V, without FidelityFX" OFF)
 if(REXGLUE_PROSPERO)
     option(REXGLUE_ENABLE_TRACY "Enable Tracy profiler integration" OFF)
     option(REXGLUE_BUILD_TOOLS  "Build host codegen library and rexglue CLI" OFF)
