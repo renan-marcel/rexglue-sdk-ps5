@@ -1816,6 +1816,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   } else {
     frame_blend_history_valid_ = false;
     frame_blend_last_mailbox_index_ = UINT32_MAX;
+    frame_blend_failed_ = false;
   }
 
   if (guest_output_image) {
@@ -2920,16 +2921,20 @@ bool VulkanPresenter::EnsureFrameBlendResources() {
   }
 
   // One set, updated for every blend (the history and the current frame change).
-  VkDescriptorPoolSize pool_size;
-  pool_size.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-  pool_size.descriptorCount = 2;
+  // The set layout has a sampler binding too (immutable, but still counted by the pool, as the
+  // guest output paint pool does). Without it the allocation fails every frame.
+  VkDescriptorPoolSize pool_sizes[2];
+  pool_sizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  pool_sizes[0].descriptorCount = 2;
+  pool_sizes[1].type = VK_DESCRIPTOR_TYPE_SAMPLER;
+  pool_sizes[1].descriptorCount = 1;
   VkDescriptorPoolCreateInfo descriptor_pool_create_info;
   descriptor_pool_create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
   descriptor_pool_create_info.pNext = nullptr;
   descriptor_pool_create_info.flags = 0;
   descriptor_pool_create_info.maxSets = 1;
-  descriptor_pool_create_info.poolSizeCount = 1;
-  descriptor_pool_create_info.pPoolSizes = &pool_size;
+  descriptor_pool_create_info.poolSizeCount = uint32_t(rex::countof(pool_sizes));
+  descriptor_pool_create_info.pPoolSizes = pool_sizes;
   if (dfn.vkCreateDescriptorPool(device, &descriptor_pool_create_info, nullptr,
                                  &frame_blend_descriptor_pool_) != VK_SUCCESS) {
     REXLOG_ERROR("VulkanPresenter: Failed to create the frame blend descriptor pool");
@@ -3057,7 +3062,13 @@ void VulkanPresenter::DestroyFrameBlendResources() {
 bool VulkanPresenter::RecordFrameBlend(VkCommandBuffer command_buffer, uint64_t submission_index,
                                        GuestOutputImage& current, bool& blended) {
   blended = false;
+  if (frame_blend_failed_) {
+    frame_blend_history_valid_ = false;
+    return false;
+  }
   if (!EnsureFrameBlendResources()) {
+    REXLOG_ERROR("VulkanPresenter: Frame blend disabled until it is turned off and on again");
+    frame_blend_failed_ = true;
     frame_blend_history_valid_ = false;
     return false;
   }
