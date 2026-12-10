@@ -505,6 +505,9 @@ class VulkanPresenter final : public Presenter {
   uint32_t frame_blend_last_mailbox_index_ = UINT32_MAX;
   // Last submission that read or wrote the history or the output (the next one waits for it).
   uint64_t frame_blend_last_submission_ = 0;
+  // Set when the blend's resources could not be created; cleared when the option is turned off,
+  // so a failure is retried once per enable instead of every frame.
+  bool frame_blend_failed_ = false;
 
   // UI submission tracker with the submission index that can be given to UI
   // drawers (accessible from the UI thread only, at any time).
