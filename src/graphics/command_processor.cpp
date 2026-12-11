@@ -19,6 +19,7 @@
 
 #include <rex/cvar.h>
 #include <rex/dbg.h>
+#include <rex/perf/frame_trace.h>
 #include <rex/perf/counter.h>
 #include <rex/chrono/clock.h>
 #include <rex/graphics/command_processor.h>
@@ -983,6 +984,10 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
 
   if (g_gpu_trace_enabled) {  // R1-28 trace: frame boundary, arming
     GpuTraceSwap(counter_, frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
+  }
+  // Frame trace: the guest swap is the frame boundary for the per-frame performance trace.
+  if (rex::perf::frame_trace::Enabled()) {
+    rex::perf::frame_trace::OnGuestSwap();
   }
 
   IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);

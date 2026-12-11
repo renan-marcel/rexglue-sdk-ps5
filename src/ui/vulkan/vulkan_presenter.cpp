@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <rex/assert.h>
+#include <rex/perf/frame_trace.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -1723,9 +1724,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
 
   VkSemaphore acquire_semaphore = paint_submission.acquire_semaphore();
   uint32_t swapchain_image_index;
-  VkResult acquire_result =
-      dfn.vkAcquireNextImageKHR(device, paint_context_.swapchain, UINT64_MAX, acquire_semaphore,
-                                VK_NULL_HANDLE, &swapchain_image_index);
+  VkResult acquire_result;
+  {
+    rex::perf::frame_trace::ScopedEvent acquire_event(rex::perf::frame_trace::kAcquireWait);
+    acquire_result =
+        dfn.vkAcquireNextImageKHR(device, paint_context_.swapchain, UINT64_MAX, acquire_semaphore,
+                                  VK_NULL_HANDLE, &swapchain_image_index);
+  }
   switch (acquire_result) {
     case VK_SUCCESS:
     case VK_SUBOPTIMAL_KHR:
@@ -1803,6 +1808,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   // it and the one before (when there is one), and the frame itself on the present after, which
   // takes the normal path below from the consumed image. Every new frame is copied into the
   // history for the next blend.
+  // Frame trace: whether the presented image is the frame-blend intermediate.
+  bool trace_frame_blend_used = false;
   if (guest_output_image && guest_output_paint_config.GetFrameBlend()) {
     if (guest_output_mailbox_index != frame_blend_last_mailbox_index_) {
       frame_blend_last_mailbox_index_ = guest_output_mailbox_index;
@@ -1811,6 +1818,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
                            *guest_output_image, blended) &&
           blended) {
         guest_output_image = frame_blend_output_;
+        trace_frame_blend_used = true;
       }
     }
   } else {
@@ -2413,6 +2421,11 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   {
     const VulkanDevice::Queue::Acquisition queue_acquisition =
         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
+    // Frame trace: time inside vkQueuePresentKHR, with the present attempt id and frame blend flag.
+    rex::perf::frame_trace::ScopedEvent present_event(
+        rex::perf::frame_trace::kPresent, 0,
+        rex::perf::frame_trace::Enabled() ? rex::perf::frame_trace::NextPresentId() : 0u,
+        trace_frame_blend_used ? rex::perf::frame_trace::kFlagPresentBlend : 0u);
     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
   }
   switch (present_result) {

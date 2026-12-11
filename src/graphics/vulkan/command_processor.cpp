@@ -25,6 +25,7 @@
 #include <SPIRV/GlslangToSpv.h>
 #include <glslang/Public/ShaderLang.h>
 #include <rex/host_stats.h>
+#include <rex/perf/frame_trace.h>
 #include <rex/assert.h>
 #include <rex/cvar.h>
 #include <rex/dbg.h>
@@ -4839,6 +4840,8 @@ void VulkanCommandProcessor::ShutdownOcclusionQueryResources() {
 }
 
 void VulkanCommandProcessor::InitializeGpuTimer() {
+  // Frame trace: starts only when REX_PERF_TRACE=1. Independent of the GPU timestamps below.
+  rex::perf::frame_trace::InitFromEnvironment();
   rex::host_stats::gpu_timing_available.store(false, std::memory_order_relaxed);
   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
   const ui::vulkan::VulkanDevice::Properties& props = vulkan_device->properties();
@@ -4863,6 +4866,8 @@ void VulkanCommandProcessor::InitializeGpuTimer() {
 }
 
 void VulkanCommandProcessor::ShutdownGpuTimer() {
+  // Frame trace: flush and close the file before the GPU objects that emit into it are destroyed.
+  rex::perf::frame_trace::Shutdown();
   rex::host_stats::gpu_timing_available.store(false, std::memory_order_relaxed);
   gpu_timer_pending_.clear();
   if (gpu_timer_pool_ != VK_NULL_HANDLE) {
@@ -4881,14 +4886,24 @@ void VulkanCommandProcessor::CollectGpuTimer() {
   uint64_t busy_ns = 0;
   while (!gpu_timer_pending_.empty() &&
          gpu_timer_pending_.front().first <= submission_completed_) {
+    const uint64_t submission = gpu_timer_pending_.front().first;
     const uint32_t slot = gpu_timer_pending_.front().second;
     gpu_timer_pending_.pop_front();
     uint64_t ticks[2] = {};
+    uint64_t submission_busy_ns = 0;
+    bool valid = false;
     if (vulkan_device->functions().vkGetQueryPoolResults(
             vulkan_device->device(), gpu_timer_pool_, slot * 2, 2, sizeof(ticks), ticks,
             sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
         ticks[1] > ticks[0]) {
-      busy_ns += uint64_t(double(ticks[1] - ticks[0]) * gpu_timer_ns_per_tick_);
+      valid = true;
+      submission_busy_ns = uint64_t(double(ticks[1] - ticks[0]) * gpu_timer_ns_per_tick_);
+      busy_ns += submission_busy_ns;
+    }
+    if (frame_trace::Enabled()) {
+      // Device time of one submission, keyed by its id. Unavailable results are marked, not zero.
+      frame_trace::Emit(frame_trace::kGpuBusy, frame_trace::NowNs(), submission_busy_ns, 0,
+                        uint32_t(submission), 0, valid ? frame_trace::kFlagGpuValid : 0u);
     }
   }
   if (busy_ns) {
@@ -5058,9 +5073,16 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
     // defined by vkQueueSubmit additionally include in the first
     // synchronization scope all commands that occur earlier in submission
     // order."
+    const uint64_t trace_wait_t0 = frame_trace::Enabled() ? frame_trace::NowNs() : 0;
     VkResult wait_result =
         dfn.vkWaitForFences(device, uint32_t(await_submission - submission_completed_),
                             submissions_in_flight_fences_.data(), VK_TRUE, UINT64_MAX);
+    if (trace_wait_t0) {
+      frame_trace::Emit(frame_trace::kFenceWait, trace_wait_t0,
+                        frame_trace::NowNs() - trace_wait_t0, 0, uint32_t(await_submission), 0,
+                        frame_trace::kFlagWaitBlocking |
+                            (wait_result == VK_SUCCESS ? 0u : frame_trace::kFlagWaitFailed));
+    }
     if (wait_result == VK_SUCCESS) {
       fences_awaited += await_submission - submission_completed_;
     } else {
@@ -5220,6 +5242,9 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
 
   if (!submission_open_) {
     submission_open_ = true;
+    if (frame_trace::Enabled()) {
+      trace_submit_begin_ns_ = frame_trace::NowNs();
+    }
 
     // Start a new deferred command buffer - will submit it to the real one in
     // the end of the submission (when async pipeline object creation requests
@@ -5546,6 +5571,16 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
     // Increments the current submission number, going to the next submission.
     submissions_in_flight_fences_.push_back(fence);
     fences_free_.pop_back();
+
+    if (trace_submit_begin_ns_ != 0) {
+      // CPU time from the open of the submission to its queue submit (draws, barriers, vkQueueSubmit).
+      if (frame_trace::Enabled()) {
+        const uint64_t now = frame_trace::NowNs();
+        frame_trace::Emit(frame_trace::kSubmitPrep, trace_submit_begin_ns_,
+                          now - trace_submit_begin_ns_, 0, uint32_t(submission_current), 0, 0);
+      }
+      trace_submit_begin_ns_ = 0;
+    }
 
     submission_open_ = false;
   }

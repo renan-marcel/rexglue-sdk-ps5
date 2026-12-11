@@ -29,6 +29,7 @@
 
 #include <rex/assert.h>
 #include <rex/cvar.h>
+#include <rex/perf/frame_trace.h>
 #include <rex/dbg.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -3419,6 +3420,10 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
   return true;
 }
 
+// Frame trace: true only on the persistent async creation threads (CreationThread). Pipelines created
+// anywhere else block the calling thread, and PSO_CREATE records them with the sync flag.
+static thread_local bool g_trace_pso_on_worker = false;
+
 bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments& creation_arguments,
                                                 VkShaderModule fragment_shader_override) {
   VkPipeline existing_pipeline =
@@ -3909,8 +3914,13 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
     }
   }
 #endif
+  const uint64_t trace_pso_t0 = frame_trace::Enabled() ? frame_trace::NowNs() : 0;
   VkResult create_result = dfn.vkCreateGraphicsPipelines(device, P4GetPipelineCache(vulkan_device), 1,
                                                          &pipeline_create_info, nullptr, &pipeline);
+  if (trace_pso_t0) {
+    frame_trace::Emit(frame_trace::kPsoCreate, trace_pso_t0, frame_trace::NowNs() - trace_pso_t0, 0,
+                      0, 0, g_trace_pso_on_worker ? 0u : frame_trace::kFlagPsoSync);
+  }
   if (create_result == VK_SUCCESS) {
     P4AfterPipeline(vulkan_device, creation_arguments.vertex_shader->shader().ucode_data_hash(),
                     creation_arguments.pixel_shader
@@ -3954,6 +3964,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
 }
 
 void VulkanPipelineCache::CreationThread(size_t thread_index) {
+  g_trace_pso_on_worker = true;
   while (true) {
     PipelineCreationArguments creation_arguments;
     {

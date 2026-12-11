@@ -11,6 +11,7 @@ add_library(rexcore OBJECT
     exception_handler.cpp
     filesystem.cpp
     filesystem_wildcard.cpp
+    frame_trace.cpp
     hash.cpp
     logging.cpp
     memory.cpp
@@ -23,6 +24,14 @@ add_library(rexcore OBJECT
     vec128.cpp
 )
 add_library(rex::core ALIAS rexcore)
+
+# Git revision of this SDK, stamped into frame traces (rex/perf/frame_trace.h).
+execute_process(COMMAND git -C ${CMAKE_CURRENT_SOURCE_DIR} rev-parse HEAD
+    OUTPUT_VARIABLE REX_SDK_GIT_SHA OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT REX_SDK_GIT_SHA)
+    set(REX_SDK_GIT_SHA "unknown")
+endif()
+target_compile_definitions(rexcore PRIVATE REX_SDK_REVISION="${REX_SDK_GIT_SHA}")
 
 if(APPLE OR REXGLUE_PROSPERO)
     # Apple's and Prospero's libc++ gate std::jthread/std::stop_token behind the

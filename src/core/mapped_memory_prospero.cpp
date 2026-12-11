@@ -13,6 +13,7 @@
 static_assert(REX_PLATFORM_PROSPERO, "This file is Prospero-only");
 
 #include <rex/memory/mapped_memory.h>
+#include <rex/perf/frame_trace.h>
 
 #include <ps5platform/shm.h>
 
@@ -81,7 +82,13 @@ class ProsperoMappedMemory final : public MappedMemory {
     if (offset + length > size_) {
       return false;
     }
-    std::lock_guard<std::mutex> lock(mutex_);
+    // Frame trace: time spent waiting for the mutex (another thread prefetching), then the reads.
+    std::unique_lock<std::mutex> lock;
+    {
+      rex::perf::frame_trace::ScopedEvent lock_event(rex::perf::frame_trace::kMutexWait);
+      lock = std::unique_lock<std::mutex>(mutex_);
+    }
+    rex::perf::frame_trace::ScopedEvent read_event(rex::perf::frame_trace::kStreamRead);
     const size_t c0 = offset / kChunk;
     const size_t c1 = (offset + length + kChunk - 1) / kChunk;
     const int prot = (mode_ == Mode::kReadWrite) ? (PS5_SHM_READ | PS5_SHM_WRITE) : PS5_SHM_READ;
@@ -111,6 +118,7 @@ class ProsperoMappedMemory final : public MappedMemory {
           return false;
         }
         done += static_cast<size_t>(got);
+        read_event.AddValue(static_cast<uint64_t>(got));
       }
       if (prot != (PS5_SHM_READ | PS5_SHM_WRITE)) {
         (void)ps5_vrange_commit(reinterpret_cast<void*>(at), clen, prot);

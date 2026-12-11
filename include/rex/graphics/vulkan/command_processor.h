@@ -738,6 +738,8 @@ class VulkanCommandProcessor : public CommandProcessor {
   uint32_t gpu_timer_next_slot_ = 0;
   // (submission, slot) of submitted command buffers whose times are not read yet.
   std::deque<std::pair<uint64_t, uint32_t>> gpu_timer_pending_;
+  // Frame trace (rex/perf/frame_trace.h): start of the open submission's CPU preparation, 0 if none.
+  uint64_t trace_submit_begin_ns_ = 0;
 
   static constexpr uint32_t kMaxOcclusionQueries = 8192;
   VkQueryPool occlusion_query_pool_ = VK_NULL_HANDLE;
