@@ -30,6 +30,7 @@
 #include <rex/assert.h>
 #include <rex/cvar.h>
 #include <rex/perf/frame_trace.h>
+namespace frame_trace = rex::perf::frame_trace;
 #include <rex/dbg.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>

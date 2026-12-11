@@ -26,6 +26,7 @@
 #include <glslang/Public/ShaderLang.h>
 #include <rex/host_stats.h>
 #include <rex/perf/frame_trace.h>
+namespace frame_trace = rex::perf::frame_trace;
 #include <rex/assert.h>
 #include <rex/cvar.h>
 #include <rex/dbg.h>
